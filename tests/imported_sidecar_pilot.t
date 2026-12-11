@@ -84,6 +84,29 @@ my $missing_file = File::Spec->catfile($root, 'unanalysed.flac');
 open my $missing_audio, '>:raw', $missing_file or die $!;
 print {$missing_audio} 'Physical Pi track not present in manual Windows export' or die $!;
 close $missing_audio or die $!;
+# Synthetic second head with identical source hashes/state, and opposing
+# centered profiles for one candidate. No actual audio inference.
+$win->do('INSERT INTO feature_models VALUES(?,?,?,?,0)', undef,
+    'fixture-mood-model', 'v1', 'mean', encode_json([map { "mood$_" } 0..55]));
+for my $i (0..$#names) {
+    my $name = $names[$i];
+    my ($hash, $size) = $win->selectrow_array(q{
+        SELECT t.audio_sha256, s.file_size FROM feature_tracks t JOIN feature_track_state s
+        ON t.track_file=s.track_file AND t.model_id=s.model_id
+        WHERE t.track_file=? AND t.model_id='genre'
+    }, undef, $name);
+    my $stmt = $win->prepare('INSERT INTO feature_tracks VALUES(?,?,?,?,?,?)');
+    $stmt->bind_param(1, $name);
+    $stmt->bind_param(2, 'moodtheme');
+    $stmt->bind_param(3, 'mood_theme');
+    $stmt->bind_param(4, $hash);
+    $stmt->bind_param(5, 'fixture-mood-model');
+    $stmt->bind_param(6, pack('f<*', map { $i == 1 ? 1-$_/64 : $_/64 } 0..55), DBI::SQL_BLOB());
+    $stmt->execute;
+    $stmt->finish;
+    $win->do('INSERT INTO feature_track_state VALUES(?,?,?,?,?)', undef,
+        $name, 'moodtheme', $size, 0, 'fixture-mood-model');
+}
 $bliss->disconnect;
 $win->disconnect;
 copy($win_file, $pi_file) or die 'manual Windows SQLite export fixture copy failed';
@@ -432,6 +455,93 @@ SKIP: {
         'genuine native shadow geometry evaluated on synthetic features');
     is_deeply($reply[2]{signals}, [], 'v3 native response strictly neutral');
     is($reply[3]{type}, 'closed', 'native process closed before owner releases snapshot');
+}
+
+require 'EssentiaGuidance/V3ExperimentalBundle.pm';
+my %experimental = %args;
+delete @experimental{qw(passive_only model_id metric expected_model_key)};
+$experimental{experimental_guidance_opt_in} = 1;
+$experimental{genre_model_key} = 'real-windows-unvalidated-model';
+$experimental{moodtheme_model_key} = 'fixture-mood-model';
+$experimental{selected_channels} = [
+    {channel => 'essentia_genre', policy => 'bounded_influence', weight => 0.2},
+    {channel => 'essentia_mood', policy => 'bounded_influence', weight => 0.3},
+];
+my $active_build = sub {
+    Plugins::EssentiaGuidance::V3ExperimentalBundle::assemble_pilot_bundle(
+        %experimental, @_);
+};
+my $active_bundle = $active_build->();
+ok(!$active_bundle->{passive_only}, 'explicit experimental bundle');
+is_deeply($active_bundle->{anchors}, $bundle->{anchors}, 'active seed identity unchanged');
+is_deeply($active_bundle->{candidates}, $bundle->{candidates}, 'active candidate identities unchanged');
+ok($active_bundle->{options}{experimental_guidance_opt_in}, 'native active opt-in explicit');
+my $active_db = db($active_bundle->{resources}[0]{path});
+is($active_db->selectrow_array('SELECT count(*) FROM feature_models'), 2, 'two pinned heads');
+is($active_db->selectrow_array('SELECT count(*) FROM feature_tracks'), 6, 'same three tracks across both heads');
+$active_db->disconnect;
+my $active_bytes = do {
+    open my $fh, '<:raw', $active_bundle->{resources}[0]{path} or die $!;
+    local $/; my $bytes = <$fh>; close $fh; $bytes;
+};
+is($active_bundle->{resources}[0]{consistency}{generation},
+    'sha256:' . sha256_hex($active_bytes), 'both heads sealed in one generation');
+for my $override (
+    {experimental_guidance_opt_in => 0}, {experimental_preview_opt_in => 0},
+    {moodtheme_model_key => 'wrong-model'}, {passive_only => 1},
+    {selected_channels => [{channel => 'essentia_genre', policy => 'target_share', weight => 0.2}]},
+    {selected_channels => [($experimental{selected_channels}[0]) x 2]},
+) {
+    ok(!eval { $active_build->(%$override); 1 }, 'invalid experimental configuration rejected');
+}
+ok(!Plugins::EssentiaGuidance::Provider::guidance_provider_status_v1()->{available},
+    'normal factory still unavailable');
+# Per-model source state is independently verified in the same source transaction.
+my $changed_db = db($pi_file);
+$changed_db->do("UPDATE feature_tracks SET audio_sha256=? WHERE model_id='moodtheme' AND track_file='one.flac'", undef, 'f' x 64);
+$changed_db->disconnect;
+ok(!eval { $active_build->(); 1 }, 'mismatched source hash across heads refused');
+copy($win_file, $pi_file) or die 'restore original fixture failed';
+
+my $experimental_native = $ENV{ESSENTIA_NATIVE_SPI_V3_EXPERIMENTAL_BIN} || '';
+SKIP: {
+    skip 'experimental native process not configured', 10 unless $experimental_native && -x $experimental_native;
+    require IPC::Open3;
+    require Symbol;
+    my @requests = (
+        {type => 'describe', spi_version => 3, protocol => 'bliss-guidance-jsonl-v3',
+            supported_scopes => ['global'], supported_host_policies => ['bounded_influence'],
+            preparation_capabilities => []},
+        {type => 'prepare', spi_version => 3,
+            map { $_ => $active_bundle->{$_} } qw(job_id options artifacts resources anchors selected_channels)},
+        {type => 'score', spi_version => 3, request_id => 'active-imported',
+            context => $active_bundle->{context}, candidates => $active_bundle->{candidates}},
+        {type => 'score', spi_version => 3, request_id => 'active-singleton',
+            context => $active_bundle->{context}, candidates => [$active_bundle->{candidates}[0]]},
+        {type => 'close', spi_version => 3},
+    );
+    my $err = Symbol::gensym();
+    my ($in, $out);
+    my $pid = IPC::Open3::open3($in, $out, $err, $experimental_native);
+    for my $request (@requests) { print {$in} encode_json($request)."\n" or die $!; }
+    close $in;
+    my @lines = <$out>;
+    my $stderr = do { local $/; <$err> };
+    close $out; close $err;
+    waitpid($pid, 0);
+    my $exit = $? >> 8;
+    my @reply = map { decode_json($_) } @lines;
+    is($exit, 0, 'experimental native process exits cleanly');
+    is($stderr, '', 'no private diagnostics to stderr');
+    is(scalar(@reply), 5, 'complete v3 session and repeated scoring');
+    is($reply[1]{type}, 'prepared', 'dual-head projection accepted');
+    is($reply[2]{diagnostics}{state}, 'experimental_guidance', 'active signals calculated');
+    is(scalar(@{$reply[2]{signals}}), 4, 'both heads for both candidates');
+    my @first = grep { $_->{candidate_id} eq $active_bundle->{candidates}[0]{candidate_id} } @{$reply[2]{signals}};
+    ok((grep { $_->{channel} eq 'essentia_mood' && $_->{score} < -0.99 } @first), 'opposing mood profile is negative');
+    ok((grep { $_->{channel} eq 'essentia_genre' && $_->{score} > 0 } @first), 'similar genre profile is positive');
+    is_deeply($reply[3]{signals}, \@first, 'singleton equals same candidate in batch');
+    is($reply[4]{type}, 'closed', 'native reader reaped before owner cleanup');
 }
 
 done_testing();

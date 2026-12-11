@@ -17,7 +17,13 @@ use Plugins::EssentiaGuidance::ExactIdentity ();
 # against a manually imported Windows SQLite-v3 sidecar, NOT actual
 # audio-byte parity or a shared Lyrion/scanner generation.
 sub assemble_pilot_bundle {
-    my (%arg) = @_;
+    return _assemble_pilot_bundle([], @_);
+}
+
+# Only called by the explicit experimental v3 research bundle helper.
+# The historical public passive entry point always supplies no extra models.
+sub _assemble_pilot_bundle {
+    my ($additional, %arg) = @_;
     die 'explicit offline research opt-in required'
         unless defined($arg{research_only}) && !ref($arg{research_only})
             && "$arg{research_only}" eq '1';
@@ -39,6 +45,17 @@ sub assemble_pilot_bundle {
     die 'missing pinned model fingerprint'
         unless defined($fingerprint) && !ref($fingerprint)
             && $fingerprint =~ /\A[A-Za-z0-9._:-]{1,128}\z/;
+    die 'invalid additional model set' unless ref($additional) eq 'ARRAY' && @$additional <= 1;
+    my @models = ({ model_id => $model, expected_model_key => $fingerprint }, @$additional);
+    my %model_seen;
+    for my $spec (@models) {
+        die 'invalid model specification' unless ref($spec) eq 'HASH'
+            && defined($spec->{model_id}) && !ref($spec->{model_id})
+            && $spec->{model_id} =~ /\A(?:genre|moodtheme)\z/
+            && !$model_seen{$spec->{model_id}}++
+            && defined($spec->{expected_model_key}) && !ref($spec->{expected_model_key})
+            && $spec->{expected_model_key} =~ /\A[A-Za-z0-9._:-]{1,128}\z/;
+    }
     die 'exactly one host music root required for root-relative v3 keys'
         unless ref($arg{media_dirs}) eq 'ARRAY'
             && @{$arg{media_dirs}} == 1;
@@ -75,14 +92,19 @@ sub assemble_pilot_bundle {
             $arg{bliss_db});
         my $sidecar = Plugins::EssentiaGuidance::BoundedSnapshot::open_source(
             $arg{feature_db});
-        my ($validated) = $sidecar->selectrow_array(q{
-            SELECT validated_against_essentia FROM feature_models
-             WHERE model_key = ? COLLATE BINARY
-        }, undef, $fingerprint);
-        die 'missing or malformed original source validation flag'
-            unless defined($validated) && "$validated" =~ /\A[01]\z/;
-        die 'experimental model requires explicit preview opt-in'
-            if !$validated && !$preview;
+        my $validated = 1;
+        for my $spec (@models) {
+            my ($status) = $sidecar->selectrow_array(q{
+                SELECT validated_against_essentia FROM feature_models
+                 WHERE model_key = ? COLLATE BINARY
+            }, undef, $spec->{expected_model_key});
+            die 'missing or malformed original source validation flag'
+                unless defined($status) && "$status" =~ /\A[01]\z/;
+            die 'experimental model requires explicit preview opt-in'
+                if !$status && !$preview;
+
+            $validated &&= $status;
+        }
 
         my $stmt = $sidecar->prepare(q{
             SELECT t.model_key, t.audio_sha256, s.file_size,
@@ -111,22 +133,28 @@ sub assemble_pilot_bundle {
             die 'local Pi source escapes configured music root'
                 unless defined($resolved) && $resolved eq $full
                     && index($resolved, $prefix) == 0;
-            $stmt->execute($key, $model);
-            my $row = $stmt->fetchrow_hashref;
-            die 'missing pinned scanner model feature/state' unless $row;
-            die 'duplicate scanner feature state' if $stmt->fetchrow_hashref;
-            die 'inconsistent imported model fingerprint or source hash'
-                unless defined($row->{model_key})
-                    && $row->{model_key} eq $fingerprint
-                    && defined($row->{state_model_key})
-                    && $row->{state_model_key} eq $fingerprint
-                    && defined($row->{audio_sha256})
-                    && $row->{audio_sha256} =~ /\A[a-f0-9]{64}\z/
-                    && defined($row->{file_size})
-                    && $row->{file_size} =~ /\A[1-9][0-9]*\z/;
-            my $actual_size = -s $full;
-            die 'Windows/Pi source file-size mismatch'
-                unless defined($actual_size) && $actual_size == $row->{file_size};
+            my $source_hash;
+            for my $spec (@models) {
+                $stmt->execute($key, $spec->{model_id});
+                my $row = $stmt->fetchrow_hashref;
+                die 'missing pinned scanner model feature/state' unless $row;
+                die 'duplicate scanner feature state' if $stmt->fetchrow_hashref;
+                die 'inconsistent imported model fingerprint or source hash'
+                    unless defined($row->{model_key})
+                        && $row->{model_key} eq $spec->{expected_model_key}
+                        && defined($row->{state_model_key})
+                        && $row->{state_model_key} eq $spec->{expected_model_key}
+                        && defined($row->{audio_sha256})
+                        && $row->{audio_sha256} =~ /\A[a-f0-9]{64}\z/
+                        && defined($row->{file_size})
+                        && $row->{file_size} =~ /\A[1-9][0-9]*\z/;
+                my $actual_size = -s $full;
+                die 'Windows/Pi source file-size mismatch'
+                    unless defined($actual_size) && $actual_size == $row->{file_size};
+                die 'inconsistent source hash between selected model heads'
+                    if defined($source_hash) && $source_hash ne $row->{audio_sha256};
+                $source_hash = $row->{audio_sha256};
+            }
             return 1;
         };
 
@@ -150,9 +178,9 @@ sub assemble_pilot_bundle {
                 && @$rows == 1 + @{$arg{candidates}};
         my $projection = File::Spec->catfile(
             $private, 'essentia-imported-feature-cohort.sqlite');
-        Plugins::EssentiaGuidance::BoundedSnapshot::project_features(
+        Plugins::EssentiaGuidance::BoundedSnapshot::_project_model_set(
             source_dbh => $sidecar, verified_tracks => $rows,
-            model_id => $model, expected_model_key => $fingerprint,
+            models => \@models,
             destination => $projection,
         );
         $bliss->do('ROLLBACK');
