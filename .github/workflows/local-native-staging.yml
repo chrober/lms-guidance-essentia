@@ -1,0 +1,44 @@
+name: Local native staging preflight
+on:
+  pull_request:
+    paths:
+      - 'scripts/stage_local_native.py'
+      - 'tests/test_stage_local_native.py'
+      - 'EssentiaGuidance/ExperimentalControls.pm'
+      - 'tests/experimental_controls.t'
+      - '.github/workflows/local-native-staging.yml'
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          prove -lv tests/experimental_controls.t
+          python3 tests/test_stage_local_native.py
+      - uses: actions/checkout@v4
+        with:
+          repository: chrober/bliss-guidance-essentia
+          ref: faf2de8f7f26da6e2a0d4224bf038e80bf451613
+          path: _native_stage
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.97.1
+      - name: Preflight only does not create an output
+        run: |
+          python3 scripts/stage_local_native.py --native-source _native_stage --output "$RUNNER_TEMP/essentia-native-stage"
+          test ! -e "$RUNNER_TEMP/essentia-native-stage"
+      - name: Verify actual locked local build and stage
+        run: |
+          python3 scripts/stage_local_native.py --native-source _native_stage --output "$RUNNER_TEMP/essentia-native-stage" --stage
+          python3 - <<'PY'
+          import hashlib,json,os
+          from pathlib import Path
+          root=Path(os.environ["RUNNER_TEMP"])/"essentia-native-stage"
+          meta=json.loads((root/"LOCAL-BUILD.json").read_text())
+          binary=root/meta["binary"]
+          assert binary.is_file() and hashlib.sha256(binary.read_bytes()).hexdigest()==meta["binary_sha256"]
+          assert meta["version"]["spi_version"]==3 and not meta["production_activation"]
+          PY
+      # No binary uploads, live installation, release or feed changes.

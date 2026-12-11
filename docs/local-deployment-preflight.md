@@ -1,0 +1,16 @@
+# Local deployment preflight (research only)
+
+The complete paired packaging workflow 48794643317 passed at native commit faf2de8f7f26da6e2a0d4224bf038e80bf451613. Binary upload remains disabled. This wrapper branch provides a local source-build staging path rather than a distribution release. On the intended machine, use a separate native checkout at this exact commit with a clean tracked/untracked tree and Rust 1.97.1 available via rustup. Python 3.11+ required. The script does not install toolchains or fetch release binaries; Cargo may fetch its locked source dependencies for the explicit build. Existing local scanner and feature DB are not opened or modified.
+
+Example, with the wrapper checkout as current directory (replace private paths):
+
+    python3 scripts/stage_local_native.py --native-source /path/to/clean/native-checkout --output /path/to/new/private/native-stage
+    python3 scripts/stage_local_native.py --native-source /path/to/clean/native-checkout --output /path/to/new/private/native-stage --stage
+
+Default is read-only preflight; explicit --stage builds for the rustc host target with Cargo.lock, checks ELF/PE machine and version --json (provider ID, SPI v3, experimental mode), copies to a new standalone Bin/<platform>/ directory and records the exact local SHA-256 and source pin in LOCAL-BUILD.json. It runs the version command on the intended host, not only architecture inspection. Refuses unsupported host target, wrong lock/source, dirty checkout or existing destination. No armv6 fallback, macOS or cross compilation. The staging folder is NOT a complete distributable corresponding-source package, not an installed LMS plugin, and must not be redistributed; retain the local source and dependency notices. No automatic copy to live LMS, restart, scanner launch or queue operation. CI verifies the local Linux x86_64 build; physical Pi ABI and ARM execution are not claimed from this CI.
+
+## Provider controls
+
+ExperimentalControls.pm holds two provider-local semantic declarations following the existing Provider Kit/Library Signals signed integer control convention, not a canonical v3 descriptor implementation. Genre and Mood each use -100..100, step 1, factory default 0, host-overridable, exact native channel binding. Positive favors profile similarity; negative favors contrast. These provisional independent channels have no signal family yet. The host owns percentage conversion, effective policy, explicit zero/sparse override semantics and score combination. No normalization change. Do not put database paths, executable paths, model fingerprint pins or research/preview opt-in into host-overridable weights. Those are provider-owner configuration and validated trusted resource preparation; existing V3GenerationBundle API remains the explicit offline path.
+
+The existing Provider.pm and status-only settings page are unchanged and do not expose the new declarations to SPI v2 hosts. After the canonical v3 host/kit descriptor contract is available, adapt these semantics into its actual schema, using provider-owned default storage and host controls, not a parallel preferences or runtime layer. Normal discovery remains unavailable. All main branches preserved.
