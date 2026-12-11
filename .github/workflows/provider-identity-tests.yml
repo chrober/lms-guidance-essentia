@@ -28,7 +28,7 @@ jobs:
         run: |
           mkdir -p Plugins
           ln -s ../EssentiaGuidance Plugins/EssentiaGuidance
-          prove -lv tests/installed_layout.t tests/passive_probe_contract.t tests/provider_spi_contract.t tests/exact_identity.t tests/exact_identity_sqlite.t tests/bounded_snapshot.t tests/spi_resource_bundle.t tests/source_provenance.t tests/catalog_fingerprint.t tests/imported_sidecar_pilot.t
+          prove -lv tests/installed_layout.t tests/passive_probe_contract.t tests/provider_spi_contract.t tests/exact_identity.t tests/exact_identity_sqlite.t tests/bounded_snapshot.t tests/spi_resource_bundle.t tests/source_provenance.t tests/catalog_fingerprint.t tests/imported_sidecar_pilot.t tests/generation_bundle.t
       - name: Checkout pinned independent native SPI-v2 provider (test only)
         uses: actions/checkout@v4
         with:
@@ -71,7 +71,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: chrober/bliss-guidance-essentia
-          ref: e7bec241d4a640a461516bf3bb91d86b045abe9f
+          ref: 9b39d39364941e288233d6c07505ee4ad967acaf
           path: _native_v3
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
@@ -81,10 +81,11 @@ jobs:
         env:
           ESSENTIA_NATIVE_SPI_V3_BIN: ${{ github.workspace }}/_native_v3/target/debug/bliss-guidance-essentia
           ESSENTIA_NATIVE_SPI_V3_EXPERIMENTAL_BIN: ${{ github.workspace }}/_native_v3/target/debug/bliss-guidance-essentia
+          ESSENTIA_NATIVE_SPI_V3_GENERATION_BIN: ${{ github.workspace }}/_native_v3/target/debug/bliss-guidance-essentia
         run: |
           mkdir -p Plugins
           ln -s ../EssentiaGuidance Plugins/EssentiaGuidance
-          prove -lv tests/imported_sidecar_pilot.t
+          prove -lv tests/imported_sidecar_pilot.t tests/generation_bundle.t
 
   stage-passive-plugin:
     runs-on: ubuntu-latest
