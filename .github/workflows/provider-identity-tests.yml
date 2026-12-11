@@ -71,7 +71,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: chrober/bliss-guidance-essentia
-          ref: 92ecc54b42cc633bb5bef993594d56dc500ac76e
+          ref: 7c092dc8fa567ad62d2a53d778fa2f1695993a82
           path: _native_v3
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
