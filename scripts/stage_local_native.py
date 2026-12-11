@@ -14,7 +14,8 @@ import struct
 import subprocess
 import sys
 
-PIN = "faf2de8f7f26da6e2a0d4224bf038e80bf451613"
+PIN = "7caf1483edf8cd5933ddeb7bd7215837c6479364"
+LOCK_BLOB = "9ee4a49eabee8e7297b3ede5230651c7af622471"
 LOCK_SHA = "32ea6f06426878345431fc4577ef8acc7635c50d9e36b19886bd8e3553572dee"
 RUST = "1.97.1"
 TARGETS = {
@@ -43,6 +44,14 @@ def require(condition, reason):
         raise ValueError(reason)
 
 
+def verify_lock(source):
+    require(command(["git", "rev-parse", "HEAD:Cargo.lock"], source) == LOCK_BLOB,
+            "committed dependency lock blob differs")
+    raw = (source/"Cargo.lock").read_bytes()
+    require(hashlib.sha256(raw.replace(b"\r\n", b"\n")).hexdigest() == LOCK_SHA,
+            "dependency lock differs beyond CRLF line endings")
+
+
 def preflight(source):
     source = source.resolve(strict=True)
     require(source.is_dir(), "native source directory required")
@@ -52,7 +61,7 @@ def preflight(source):
             "native source revision does not match qualified pin")
     require(not command(["git", "status", "--porcelain", "--untracked-files=normal"], source),
             "native checkout contains uncommitted changes")
-    require(sha(source/"Cargo.lock") == LOCK_SHA, "dependency lock differs")
+    verify_lock(source)
     info = command(["rustc", "+"+RUST, "-vV"], source)
     fields = dict(line.split(": ",1) for line in info.splitlines() if ": " in line)
     require(fields.get("release") == RUST, "qualified Rust toolchain required")
@@ -107,7 +116,7 @@ def stage(source, output, target):
     target_dir = source/"target"
     # Explicit native release build, no fallback to another binary or cross target.
     subprocess.run(["cargo","+"+RUST,"build","--locked","--release",
-                    "--target",target,"--target-dir",str(target_dir),"--bin",PROGRAM],
+                    "--jobs","1","--target",target,"--target-dir",str(target_dir),"--bin",PROGRAM],
                    cwd=source,check=True)
     preflight(source)
     binary = (target_dir/target/"release"/name).resolve(strict=True)

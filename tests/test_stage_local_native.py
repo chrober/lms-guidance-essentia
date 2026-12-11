@@ -25,6 +25,22 @@ class StagingTest(unittest.TestCase):
             p.write_bytes(data)
             with self.assertRaises(ValueError):
                 stage.verify_machine(p,"armv7-unknown-linux-gnueabihf")
+    def test_lock_verification_only_allows_crlf_conversion(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            lock=root/"Cargo.lock"
+            expected=stage.hashlib.sha256(b"a\nb\n").hexdigest()
+            with patch.object(stage,"LOCK_SHA",expected), patch.object(stage,"command",return_value=stage.LOCK_BLOB):
+                for data in (b"a\nb\n", b"a\r\nb\r\n"):
+                    lock.write_bytes(data)
+                    stage.verify_lock(root)
+                lock.write_bytes(b"a\nc\n")
+                with self.assertRaises(ValueError):
+                    stage.verify_lock(root)
+            with patch.object(stage,"command",return_value="wrong"):
+                with self.assertRaises(ValueError):
+                    stage.verify_lock(root)
+
     def test_wrong_version(self):
         with patch.object(stage,"command",return_value='{"spi_version":2}'):
             with self.assertRaises(ValueError):
