@@ -13,6 +13,12 @@ use Plugins::EssentiaGuidance::ImportedSidecarPilot ();
 sub assemble_pilot_bundle {
     my (%args) = @_;
     my $bundle = Plugins::EssentiaGuidance::ImportedSidecarPilot::assemble_pilot_bundle(%args);
+    return _seal_bundle($bundle);
+}
+
+# Shared private resource sealing, before any native reader starts.
+sub _seal_bundle {
+    my ($bundle) = @_;
     my $ok = eval {
         my $resource = $bundle->{resources}[0];
         die 'expected one bounded private snapshot'

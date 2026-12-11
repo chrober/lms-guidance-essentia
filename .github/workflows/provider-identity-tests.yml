@@ -71,15 +71,16 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: chrober/bliss-guidance-essentia
-          ref: 7c092dc8fa567ad62d2a53d778fa2f1695993a82
+          ref: e7bec241d4a640a461516bf3bb91d86b045abe9f
           path: _native_v3
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
       - name: Build native v3 process
         run: cargo build --manifest-path _native_v3/Cargo.toml --bin bliss-guidance-essentia
-      - name: Verify provider-owned passive bundle against actual native v3 process
+      - name: Verify passive and explicitly experimental bundles against native v3 process
         env:
           ESSENTIA_NATIVE_SPI_V3_BIN: ${{ github.workspace }}/_native_v3/target/debug/bliss-guidance-essentia
+          ESSENTIA_NATIVE_SPI_V3_EXPERIMENTAL_BIN: ${{ github.workspace }}/_native_v3/target/debug/bliss-guidance-essentia
         run: |
           mkdir -p Plugins
           ln -s ../EssentiaGuidance Plugins/EssentiaGuidance
