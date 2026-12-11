@@ -6,6 +6,8 @@ on:
       - 'EssentiaGuidance/**'
       - 'scripts/ci_lyrion_staging_smoke.py'
       - 'scripts/ci_lyrion_catalog_identity.py'
+      - 'scripts/ci_lyrion_track_probe.py'
+      - 'tests/staging/EssentiaCITrackProbe.pm'
       - '.github/workflows/real-lyrion-staging-smoke.yml'
   workflow_dispatch:
 
@@ -19,7 +21,7 @@ concurrency:
 jobs:
   real-lms-plugin-manager:
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -33,9 +35,14 @@ jobs:
           - phase: real-synthetic-track-catalog
             enable_local: true
             track_catalog: true
+          - phase: actual-track-object-native-v3
+            enable_local: true
+            track_catalog: true
+            object_probe: true
     env:
       STAGING_ENABLED: ${{ matrix.enable_local }}
       STAGING_TRACK_CATALOG: ${{ matrix.track_catalog }}
+      ESSENTIA_CI_TRACK_PROBE: ${{ matrix.object_probe || false }}
       IMAGE: lmscommunity/lyrionmusicserver:9.1.2-stable@sha256:a8709abda8a80766274abeb44015189b7e050eb1a6372678dcb077eb8c3a1e21
     steps:
       - uses: actions/checkout@v4
@@ -73,10 +80,48 @@ jobs:
           python3 -m py_compile scripts/ci_lyrion_catalog_identity.py
           python3 scripts/ci_lyrion_catalog_identity.py prepare "$STAGING/music"
           chmod -R a+rX "$STAGING/music"
+      - name: Build test-only static native provider at qualified pin
+        if: matrix.object_probe
+        uses: actions/checkout@v4
+        with:
+          repository: chrober/bliss-guidance-essentia
+          ref: 04e8d7326018c8b8985f5940d7b771eb6e91d266
+          path: _native_probe
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.97.1
+        if: matrix.object_probe
+        with:
+          targets: x86_64-unknown-linux-musl
+      - name: Install test-only in-process probe into disposable copy
+        if: matrix.object_probe
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y musl-tools
+          (cd _native_probe && cargo build --locked --target x86_64-unknown-linux-musl)
+          mkdir -p "$STAGING/probe/work"
+          chmod 777 "$STAGING/probe" "$STAGING/probe/work"
+          cp _native_probe/target/x86_64-unknown-linux-musl/debug/bliss-guidance-essentia "$STAGING/probe/provider"
+          cp tests/staging/EssentiaCITrackProbe.pm "$STAGING/probe/"
+          chmod a+rx "$STAGING/probe/provider"
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          plugin=Path(os.environ["STAGING"])/"config/cache/Plugins/EssentiaGuidance/Plugin.pm"
+          source=plugin.read_text()
+          anchor="    return $class->SUPER::initPlugin(@_);"
+          assert source.count(anchor)==1
+          plugin.write_text(source.replace(anchor,
+              "    require '/probe/EssentiaCITrackProbe.pm';\n    EssentiaCITrackProbe::start();\n"+anchor))
+          PY
       - name: Start genuine official Lyrion stable image, bound to loopback only
         run: |
           docker pull "$IMAGE"
-          docker run -d --name essentia-gh-smoke \
+          PROBE_ARGS=()
+          if [ "$ESSENTIA_CI_TRACK_PROBE" = true ]; then
+            PROBE_ARGS=(-e ESSENTIA_CI_TRACK_PROBE=true -v "$STAGING/probe:/probe:rw")
+          fi
+          docker run -d --name essentia-gh-smoke "${PROBE_ARGS[@]}" \
             -e HTTP_PORT=19092 -e TZ=Etc/UTC \
             -p 127.0.0.1:19092:19092/tcp \
             -v "$STAGING/config:/config:rw" \
@@ -91,6 +136,11 @@ jobs:
         if: matrix.track_catalog
         run: |
           python3 scripts/ci_lyrion_catalog_identity.py verify "$RUNNER_TEMP/lyrion-catalog-evidence.json"
+      - name: Exercise actual Track objects in the running LMS process
+        if: matrix.object_probe
+        run: |
+          python3 scripts/ci_lyrion_track_probe.py prepare "$RUNNER_TEMP/lyrion-catalog-evidence.json" "$STAGING/music" "$STAGING/probe"
+          python3 scripts/ci_lyrion_track_probe.py verify "$STAGING/probe" "$RUNNER_TEMP/lyrion-object-evidence.json"
       - name: Save bounded test evidence (always)
         if: always()
         run: |
@@ -98,6 +148,9 @@ jobs:
           docker logs essentia-gh-smoke --tail 300 > "$RUNNER_TEMP/essentia-lms-evidence/container.log" 2>&1 || true
           if [ -f "$RUNNER_TEMP/lyrion-catalog-evidence.json" ]; then
             cp "$RUNNER_TEMP/lyrion-catalog-evidence.json" "$RUNNER_TEMP/essentia-lms-evidence/catalog-identity.json"
+          fi
+          if [ -f "$RUNNER_TEMP/lyrion-object-evidence.json" ]; then
+            cp "$RUNNER_TEMP/lyrion-object-evidence.json" "$RUNNER_TEMP/essentia-lms-evidence/"
           fi
           docker inspect essentia-gh-smoke --format '{{.State.Status}} {{.State.ExitCode}}' > "$RUNNER_TEMP/essentia-lms-evidence/container-state.txt" 2>&1 || true
           find "$STAGING/config" -maxdepth 4 -type f -name '*log*' -print | head -20 > "$RUNNER_TEMP/essentia-lms-evidence/log-file-list.txt" || true
