@@ -376,4 +376,62 @@ SKIP: {
         'failed manual probe also cleans up the bounded cohort workspace');
 }
 
+
+# V3 resource assembly uses the same verified identities and projection,
+# but deliberately does not call the current shared v2 host runtime.
+require 'EssentiaGuidance/V3PassiveBundle.pm';
+my $v3_bundle = Plugins::EssentiaGuidance::V3PassiveBundle::assemble_pilot_bundle(%args);
+is($v3_bundle->{spi_version}, 3, 'passive bundle targets v3');
+is_deeply($v3_bundle->{selected_channels}, [], 'no active channel selection');
+my $v3_resource = $v3_bundle->{resources}[0];
+is($v3_resource->{consistency}{kind}, 'snapshot', 'explicit snapshot consistency');
+my $snapshot_bytes = do {
+    open my $fh, '<:raw', $v3_resource->{path} or die $!;
+    local $/; my $bytes = <$fh>; close $fh; $bytes;
+};
+is($v3_resource->{consistency}{generation}, 'sha256:' . sha256_hex($snapshot_bytes),
+    'generation binds exact sealed snapshot bytes');
+is_deeply($v3_bundle->{anchors}, $bundle->{anchors}, 'unchanged verified seed identity');
+is_deeply($v3_bundle->{candidates}, $bundle->{candidates}, 'unchanged admitted candidates');
+ok(!$v3_bundle->{audit}{source_bytes_verified}, 'no upgraded audio provenance claim');
+ok(!Plugins::EssentiaGuidance::Provider::guidance_provider_status_v1()->{available},
+    'v3 preparation cannot enable normal provider');
+my $v3_native = $ENV{ESSENTIA_NATIVE_SPI_V3_BIN} || '';
+SKIP: {
+    skip 'independent v3 executable not configured', 8 unless $v3_native && -x $v3_native;
+    require IPC::Open3;
+    require Symbol;
+    # Test-only direct wire conformance fixture, not a second production runtime.
+    my @requests = (
+        {type => 'describe', spi_version => 3, protocol => 'bliss-guidance-jsonl-v3',
+            supported_scopes => ['global'], supported_host_policies => ['bounded_influence'],
+            preparation_capabilities => []},
+        {type => 'prepare', spi_version => 3,
+            map { $_ => $v3_bundle->{$_} } qw(job_id options artifacts resources anchors selected_channels)},
+        {type => 'score', spi_version => 3, request_id => 'v3-imported',
+            context => $v3_bundle->{context}, candidates => $v3_bundle->{candidates}},
+        {type => 'close', spi_version => 3},
+    );
+    my $err = Symbol::gensym();
+    my ($in, $out);
+    my $pid = IPC::Open3::open3($in, $out, $err, $v3_native);
+    for my $request (@requests) { print {$in} encode_json($request)."\n" or die $!; }
+    close $in;
+    my @lines = <$out>;
+    my $stderr = do { local $/; <$err> };
+    close $out; close $err;
+    waitpid($pid, 0);
+    my $exit = $? >> 8;
+    my @reply = map { decode_json($_) } @lines;
+    is($exit, 0, 'native v3 process exits cleanly');
+    is($stderr, '', 'native v3 stderr private-data free');
+    is(scalar(@reply), 4, 'four v3 phases completed');
+    is($reply[0]{spi_version}, 3, 'real v3 manifest');
+    is($reply[1]{type}, 'prepared', 'provider-owned snapshot generation accepted');
+    is($reply[2]{diagnostics}{state}, 'shadow_evaluated_no_active_signals',
+        'genuine native shadow geometry evaluated on synthetic features');
+    is_deeply($reply[2]{signals}, [], 'v3 native response strictly neutral');
+    is($reply[3]{type}, 'closed', 'native process closed before owner releases snapshot');
+}
+
 done_testing();

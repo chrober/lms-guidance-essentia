@@ -1,5 +1,7 @@
 # Bliss Guidance: Essentia (Lyrion provider)
 
+**Current stacked research branch:** [SPI v3 passive bundle preparation](docs/spi-v3-passive-integration-2026-12-11.md). Normal discovery remains unavailable. The historical v2 probe below is not compatible with a v3 executable.
+
 ## Staging-installable, passive-only plugin shell — 31 October 2026
 
 The research branch now contains a **standard Lyrion plugin layout**:
