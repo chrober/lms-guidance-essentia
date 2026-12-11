@@ -59,6 +59,32 @@ jobs:
           ESSENTIA_LAB_ADAPTER_SRC: ${{ github.workspace }}/_lab_seed_adapter
         run: prove -lv tests/discovery_staging.t tests/spi_resource_native_jsonl.t tests/imported_sidecar_pilot.t
 
+  v3-passive-contract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install offline Perl SQLite dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes libdbi-perl libdbd-sqlite3-perl
+      - name: Checkout pinned native v3 research provider
+        uses: actions/checkout@v4
+        with:
+          repository: chrober/bliss-guidance-essentia
+          ref: 92ecc54b42cc633bb5bef993594d56dc500ac76e
+          path: _native_v3
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build native v3 process
+        run: cargo build --manifest-path _native_v3/Cargo.toml --bin bliss-guidance-essentia
+      - name: Verify provider-owned passive bundle against actual native v3 process
+        env:
+          ESSENTIA_NATIVE_SPI_V3_BIN: ${{ github.workspace }}/_native_v3/target/debug/bliss-guidance-essentia
+        run: |
+          mkdir -p Plugins
+          ln -s ../EssentiaGuidance Plugins/EssentiaGuidance
+          prove -lv tests/imported_sidecar_pilot.t
+
   stage-passive-plugin:
     runs-on: ubuntu-latest
     steps:
