@@ -10,7 +10,7 @@ use Plugins::EssentiaGuidance::BoundedSnapshot ();
 # Explicit offline inventory of a published generation, NOT a per-job lookup,
 # analyser profile-report replacement, catalog audit or launch permission.
 my $MAX_PROFILES = 128;
-my $JSON = JSON::PP->new->canonical->utf8;
+my $JSON = JSON::PP->new->allow_nonref;
 
 sub _pin {
     defined($_[0]) && !ref($_[0]) && $_[0] =~ /\A[A-Za-z0-9._:-]{1,128}\z/;
@@ -38,7 +38,8 @@ sub _metadata {
     return unless ref($labels) eq 'ARRAY' && @$labels==$dim;
     my %seen;
     for my $label (@$labels) {
-        return unless defined($label) && !ref($label) && length($label) && !$seen{$label}++;
+        return unless defined($label) && !ref($label) && $JSON->encode($label) =~ /\A"/
+            && length($label) && !$seen{$label}++;
     }
     return $row;
 }
@@ -50,7 +51,7 @@ sub _head {
     my $rows = $db->selectall_arrayref(q{
         SELECT t.model_key,COUNT(*) AS current_rows,
             SUM(CASE WHEN t.capability=? AND typeof(t.scores_f32_le)='blob'
-                AND length(t.scores_f32_le)=?
+                AND length(t.scores_f32_le)=CAST(? AS INTEGER)
                 AND length(t.audio_sha256)=64
                 AND t.audio_sha256 NOT GLOB '*[^0-9a-f]*'
                 AND s.model_key=t.model_key COLLATE BINARY

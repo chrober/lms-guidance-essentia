@@ -21,17 +21,19 @@ $db->do('CREATE TABLE feature_retired_tracks(track_file TEXT,model_id TEXT,model
 $db->do("INSERT INTO feature_retired_tracks VALUES('retired','genre','genre-pin')");
 $db->do('CREATE TABLE analysis_attempts(error_message TEXT)');
 $db->do("INSERT INTO analysis_attempts VALUES('PRIVATE diagnostic')");
-for my $spec (['genre-pin',87,0],['genre-other',87,1],['mood-pin',56,1],['bad-labels',56,1]) {
+for my $spec (['genre-pin',87,0],['genre-other',87,1],['mood-pin',56,1],['bad-labels',56,1],['numeric-label',56,1]) {
     my ($key,$dim,$flag)=@$spec;
     my @labels=map {"label$_"} 1..$dim;
     $labels[1]=$labels[0] if $key eq 'bad-labels';
+    $labels[1]=123 if $key eq 'numeric-label';
     $db->do('INSERT INTO feature_models VALUES(?,?,?,?,?)',undef,$key,'pre','mean',encode_json(\@labels),$flag);
 }
 for my $spec (['private-a','genre','genre','genre-pin',87,1],
               ['private-b','genre','genre','genre-other',87,1],
               ['private-c','genre','genre','genre-pin',87,0],
               ['private-a','moodtheme','mood_theme','mood-pin',56,1],
-              ['private-b','moodtheme','mood_theme','bad-labels',56,1]) {
+              ['private-b','moodtheme','mood_theme','bad-labels',56,1],
+              ['private-c','moodtheme','mood_theme','numeric-label',56,1]) {
     my ($file,$model,$cap,$pin,$dim,$state)=@$spec;
     my $st=$db->prepare('INSERT INTO feature_tracks VALUES(?,?,?,?,?,?)');
     $st->bind_param(1,$file);$st->bind_param(2,$model);$st->bind_param(3,$cap);
@@ -62,6 +64,7 @@ $r=$inspect->(genre_model_key=>'genre-pin',moodtheme_model_key=>'bad-labels',exp
 is($r->{heads}{genre}{selection_status},'structural_rows_available','explicit preview accepted');
 is($r->{heads}{moodtheme}{selection_status},'invalid_metadata','duplicate labels denied');
 is($r->{heads}{moodtheme}{selected_structural_rows},0,'invalid label rows not counted');
+is($inspect->(moodtheme_model_key=>'numeric-label')->{heads}{moodtheme}{selection_status},'invalid_metadata','numeric JSON label denied');
 is($inspect->(genre_model_key=>'absent')->{heads}{genre}{selection_status},'requested_pin_absent','no silent fallback');
 ok(!eval {$inspect->(genre_model_key=>'../bad');1},'invalid pin rejected');
 my $lease=Plugins::EssentiaGuidance::FeatureGeneration::acquire($gen);
