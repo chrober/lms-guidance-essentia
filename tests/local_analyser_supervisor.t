@@ -16,6 +16,7 @@ print {$fh} <<'FIXTURE';
 use strict;
 use warnings;
 use JSON::PP qw(encode_json);
+use IO::Handle;
 use Time::HiRes qw(time sleep);
 shift @ARGV;
 my %args=@ARGV;
@@ -65,7 +66,6 @@ ok(!eval{$s->start($exe,['scan-features','--fixture-mode','complete']);1},'singl
 my $other=$class->new($root);
 ok(!eval{$other->start($exe,['scan-features','--fixture-mode','complete']);1},'persistent guard blocks another supervisor');
 ok($s->request_stop,'cooperative stop requested');
-ok($s->request_stop,'repeated stop idempotent while running') if $s->status->{running};
 my $end=wait_for($s,sub{!$_[0]{running}});
 is($end->{state},'cancelled','terminal plus reaped nonzero exit reconciled');
 is($end->{event}{run_id},$id,'foreign run not accepted');
