@@ -4,6 +4,7 @@ use strict;
 use warnings;
 use Cwd qw(abs_path);
 use Digest::SHA;
+use Digest::MD5 qw(md5_hex);
 use Encode qw(encode decode FB_CROAK);
 use File::Spec;
 use Getopt::Long qw(GetOptions);
@@ -19,7 +20,7 @@ use Plugins::EssentiaGuidance::V3GenerationBundle ();
 use Plugins::EssentiaGuidance::Provider ();
 
 my $json=JSON::PP->new->canonical->utf8;
-sub check { die "pilot assertion failed\n" unless $_[0] }
+sub check { die "pilot assertion failed: ".($_[1] || "line ".(caller)[2])."\n" unless $_[0] }
 sub digest {
     open my $f,'<:raw',$_[0] or die "cannot hash input\n";
     my $sha=Digest::SHA->new(256)->addfile($f)->hexdigest;
@@ -96,13 +97,18 @@ sub catalogue_tracks {
     finish_txn($f);
     my $c=read_txn($catalog);
     my $b=read_txn($bliss);
-    # Require the actual schema and indexed exact URL lookup. Never search titles or scan catalog.
+    # LMS indexes URL with NOCASE collation; a BINARY URL predicate alone
+    # cannot use that index. Use the actual LMS md5_hex(url) index to
+    # narrow the lookup, then require the exact byte-for-byte URL as well.
+    my ($tracks_out,$pins_out,$counts_out);
+    my $ok=eval {
     my $columns=$c->selectall_arrayref('PRAGMA table_info(tracks)',{Slice=>{}});
     my %cols=map {$_->{name}=>1} @$columns;
-    check($cols{id} && $cols{url} && $cols{urlmd5});
-    my $plan=$c->selectall_arrayref('EXPLAIN QUERY PLAN SELECT id,url,urlmd5 FROM tracks WHERE url=? COLLATE BINARY LIMIT 2',undef,'file:///probe');
-    check(grep {$_->[3]=~/\bSEARCH\b/i} @$plan);
-    my $q=$c->prepare('SELECT id,url,urlmd5 FROM tracks WHERE url=? COLLATE BINARY LIMIT 2');
+    check($cols{id} && $cols{url} && $cols{urlmd5},'catalog required columns');
+    my $sql='SELECT id,url,urlmd5 FROM tracks WHERE urlmd5=? AND url=? COLLATE BINARY LIMIT 2';
+    my $plan=$c->selectall_arrayref("EXPLAIN QUERY PLAN $sql",undef,md5_hex('file:///probe'),'file:///probe');
+    check(scalar(grep {$_->[3]=~/\bSEARCH\b/i && $_->[3]=~/urlmd5\s*=/i} @$plan),'indexed exact catalog hash lookup');
+    my $q=$c->prepare($sql);
     my $bq=$b->prepare('SELECT COUNT(*) FROM TracksV2 WHERE File=? COLLATE BINARY AND Ignore IS NOT 1');
     my (@tracks,%ids);
     my %counts=(feature_keys=>scalar(@$keys),unsafe_key=>0,catalog_missing_or_ambiguous=>0,
@@ -113,10 +119,11 @@ sub catalogue_tracks {
         }
         my $path="$root/$key";
         my $url=url_for_path($path);
-        $q->execute($url);
+        my $urlmd5=md5_hex($url);
+        $q->execute($urlmd5,$url);
         my $r=$q->fetchrow_hashref; my $dup=$q->fetchrow_hashref; $q->finish;
         unless ($r && !$dup && $r->{url} eq $url && $r->{id}=~/\A[1-9]\d*\z/
-                && $r->{urlmd5}=~/\A[a-f0-9]{32}\z/i && !$ids{$r->{id}}++) {
+                && $r->{urlmd5} eq $urlmd5 && !$ids{$r->{id}}++) {
             $counts{catalog_missing_or_ambiguous}++; next;
         }
         $bq->execute($key); my ($n)=$bq->fetchrow_array; $bq->finish;
@@ -132,8 +139,14 @@ sub catalogue_tracks {
         push @tracks,EssentiaPilotCatalogRow->new({url=>$r->{url},urlmd5=>$r->{urlmd5},path=>$path});
         $counts{matched}++;
     }
-    $q->finish; $bq->finish; finish_txn($c); finish_txn($b);
-    return (\@tracks,\%pins,\%counts);
+    $q->finish; $bq->finish;
+    ($tracks_out,$pins_out,$counts_out)=(\@tracks,\%pins,\%counts);
+    1;
+    };
+    my $error=$@;
+    finish_txn($c); finish_txn($b);
+    die $error unless $ok;
+    return ($tracks_out,$pins_out,$counts_out);
 }
 sub identity {
     my (%a)=@_;
@@ -148,7 +161,8 @@ sub identity {
     check($resource->{consistency}{generation} eq "sha256:$sha");
     my ($tracks,$pins,$counts)=catalogue_tracks($feature,$catalog,$bliss,$root);
     $lease->release_after_reap(readers_reaped=>1);
-    check(@$tracks>=3);
+    print STDERR 'Catalog identity counts: '.$json->encode($counts)."\n";
+    check(@$tracks>=3,'at least three verified catalog rows');
     my @anchors=@$tracks[0,1];
     my $last=$#$tracks<33?$#$tracks:33;
     my @candidates=@$tracks[2..$last];
@@ -226,10 +240,13 @@ sub identity {
             audio_bytes_verified=>JSON::PP::false,catalog_generation_verified=>JSON::PP::false};
         1;
     };
+    my $error=$@;
     alarm 0;
     unless ($ok) {
         if ($pid) {kill 'KILL',$pid;waitpid($pid,0)}
         eval {Plugins::EssentiaGuidance::V3GenerationBundle::release_after_reap($bundle,readers_reaped=>1)} if $bundle;
+        # Only expose our fixed assertion labels/line numbers, not paths or DB errors.
+        die $error if $error =~ /\Apilot assertion failed: [A-Za-z0-9 _-]+\n\z/;
         die "catalog-row native pilot failed\n";
     }
     return $report;

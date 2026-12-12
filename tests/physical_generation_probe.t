@@ -3,6 +3,7 @@ use warnings;
 use FindBin;
 use lib "$FindBin::Bin/..";
 use Encode qw(encode);
+use Digest::MD5 qw(md5_hex);
 use File::Temp qw(tempdir);
 use Cwd qw(abs_path);
 use Test::More;
@@ -18,7 +19,9 @@ $f->do('PRAGMA user_version=3');
 $f->do('CREATE TABLE feature_models(model_key TEXT PRIMARY KEY, preprocessing_version TEXT, aggregation TEXT, classes_json TEXT, validated_against_essentia INTEGER)');
 $f->do('CREATE TABLE feature_tracks(track_file TEXT, model_id TEXT, capability TEXT, audio_sha256 TEXT, model_key TEXT, scores_f32_le BLOB, PRIMARY KEY(track_file,model_id))');
 $f->do('CREATE TABLE feature_track_state(track_file TEXT, model_id TEXT, file_size INTEGER, model_key TEXT, PRIMARY KEY(track_file,model_id))');
-$c->do('CREATE TABLE tracks(id INTEGER PRIMARY KEY,url TEXT UNIQUE,urlmd5 TEXT)');
+$c->do('CREATE TABLE tracks(id INTEGER PRIMARY KEY,url TEXT COLLATE NOCASE,urlmd5 TEXT)');
+$c->do('CREATE INDEX urlIndex ON tracks(url)');
+$c->do('CREATE INDEX urlmd5Index ON tracks(urlmd5)');
 $b->do('CREATE TABLE TracksV2(File TEXT, Ignore INTEGER)');
 for my $m (qw(genre moodtheme)) {
     my $n=$m eq 'genre'?87:56;
@@ -28,7 +31,7 @@ for my $i (1..5) {
     my $key=$i==2?"caf".chr(233).".flac":"track-$i.flac";
     my $path="$music/$key";
     open my $fh,'>:raw',encode('UTF-8',$path) or die $!;print {$fh} 'audio';close $fh;
-    $c->do('INSERT INTO tracks VALUES(?,?,?)',undef,$i,main::url_for_path($path),sprintf('%032x',$i)) if $i!=5;
+    $c->do('INSERT INTO tracks VALUES(?,?,?)',undef,$i,main::url_for_path($path),md5_hex(main::url_for_path($path))) if $i!=5;
     $b->do('INSERT INTO TracksV2 VALUES(?,0)',undef,$key);
     for my $m (qw(genre moodtheme)) {
         my $n=$m eq 'genre'?87:56;
@@ -39,6 +42,11 @@ for my $i (1..5) {
         $f->do('INSERT INTO feature_track_state VALUES(?,?,?,?)',undef,$key,$m,5,$m.'-pin');
     }
 }
+# A case-only URL mismatch with the same hash must not be admitted.
+my $wrong=main::url_for_path("$music/track-5.flac");
+$c->do('INSERT INTO tracks VALUES(?,?,?)',undef,5,uc($wrong),md5_hex($wrong));
+my $plan=$c->selectall_arrayref('EXPLAIN QUERY PLAN SELECT id,url,urlmd5 FROM tracks WHERE url=? COLLATE BINARY LIMIT 2',undef,$wrong);
+ok(!grep({$_->[3]=~/\bSEARCH\b/i} @$plan),'real NOCASE index cannot serve binary URL alone');
 $_->disconnect for ($f,$c,$b);
 my $p=main::publish($feature,$root,main::digest($feature));
 is($p->{status},'PASS','generation publication and lease reacquisition');
