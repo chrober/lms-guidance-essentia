@@ -4,6 +4,7 @@ use strict;
 use warnings;
 use Cwd qw(abs_path);
 use Digest::SHA qw(sha256_hex);
+use Encode qw(decode encode FB_CROAK LEAVE_SRC);
 use File::Path qw(remove_tree);
 use File::Spec;
 use File::Temp qw(tempdir tempfile);
@@ -112,6 +113,15 @@ sub assemble_pilot_bundle {
                 die 'unresolved anchor identity' if $binding;
                 return $wire;
             }
+            # LMS Track::path can contain raw UTF-8 bytes, while DBI SQLite
+            # text keys are decoded characters. Preserve exact UTF-8 identity
+            # without case-folding or normalization. Invalid bytes abstain.
+            my $decoded_key = eval { utf8::is_utf8($key) ? $key : decode('UTF-8',$key,FB_CROAK | LEAVE_SRC) };
+            unless (defined($decoded_key)) {
+                die 'unresolved anchor encoding' if $binding;
+                return $wire;
+            }
+            $key = $decoded_key;
             die 'ambiguous exact track key' if $keys{$key}++;
             $bliss_q->execute($key);
             my ($count) = $bliss_q->fetchrow_array;
@@ -122,7 +132,7 @@ sub assemble_pilot_bundle {
             }
             my @allowed;
             my %hashes;
-            my $file = File::Spec->catfile($root,split m{/},$key);
+            my $file = File::Spec->catfile($root,split m{/},encode('UTF-8',$key,FB_CROAK | LEAVE_SRC));
             my $size = -s $file;
             # CUE pseudo-keys and unsafe/unavailable files are deliberately neutral.
             if (defined($size) && $size > 0 && -f $file && !-l $file
