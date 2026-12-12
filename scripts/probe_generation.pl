@@ -11,6 +11,7 @@ use JSON::PP ();
 use IPC::Open3;
 use Symbol qw(gensym);
 use IO::Handle;
+use URI ();
 use URI::file;
 use Plugins::EssentiaGuidance::FeatureGeneration ();
 use Plugins::EssentiaGuidance::BoundedSnapshot ();
@@ -121,10 +122,11 @@ sub catalogue_tracks {
         $bq->execute($key); my ($n)=$bq->fetchrow_array; $bq->finish;
         unless ($n==1) { $counts{bliss_missing_or_ambiguous}++; next }
         # The returned catalog URL must decode to the exact same UTF-8 path.
-        my $raw=URI::file->new($r->{url})->file;
+        my $raw=URI->new($r->{url})->file;
+        my $file_bytes=encode('UTF-8',$path);
         my $decoded=eval {decode('UTF-8',$raw,FB_CROAK)};
-        unless (defined($decoded) && $decoded eq $path && -f $path && !-l $path
-                && defined(abs_path($path)) && abs_path($path) eq encode('UTF-8',$path)) {
+        unless (defined($decoded) && $decoded eq $path && -f $file_bytes && !-l $file_bytes
+                && defined(abs_path($file_bytes)) && abs_path($file_bytes) eq $file_bytes) {
             $counts{file_missing_or_unsafe}++; next;
         }
         push @tracks,EssentiaPilotCatalogRow->new({url=>$r->{url},urlmd5=>$r->{urlmd5},path=>$path});
@@ -167,7 +169,10 @@ sub identity {
         my $artifact=$bundle->{artifacts}[0]{path};
         open my $af,'<:raw',$artifact or die "cannot read artifact\n";
         my $doc=$json->decode(do {local $/;<$af>}); close $af;
-        my %allowed=map {$_->{track_id}=>{map {$_=>1} @{$_->{allowed_models}}}} @{$doc->{tracks}};
+        my %allowed;
+        for my $row (@{$doc->{tracks}}) {
+            $allowed{$row->{track_id}}={map {$_=>1} @{$row->{allowed_models}}};
+        }
         check(grep {scalar(keys %{$allowed{$_}})} qw(seed-1 seed-2));
         $err=gensym(); $pid=IPC::Open3::open3($in,$out,$err,$binary);
         binmode($in,':raw');binmode($out,':raw');$in->autoflush(1);

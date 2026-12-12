@@ -1,6 +1,8 @@
 use strict;
 use warnings;
 use FindBin;
+use lib "$FindBin::Bin/..";
+use Encode qw(encode);
 use File::Temp qw(tempdir);
 use Cwd qw(abs_path);
 use Test::More;
@@ -25,7 +27,7 @@ for my $m (qw(genre moodtheme)) {
 for my $i (1..5) {
     my $key=$i==2?"caf".chr(233).".flac":"track-$i.flac";
     my $path="$music/$key";
-    open my $fh,'>:raw',$path or die $!;print {$fh} 'audio';close $fh;
+    open my $fh,'>:raw',encode('UTF-8',$path) or die $!;print {$fh} 'audio';close $fh;
     $c->do('INSERT INTO tracks VALUES(?,?,?)',undef,$i,main::url_for_path($path),sprintf('%032x',$i)) if $i!=5;
     $b->do('INSERT INTO TracksV2 VALUES(?,0)',undef,$key);
     for my $m (qw(genre moodtheme)) {
