@@ -79,10 +79,18 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.97.1
       - name: Build native v3 process
         run: cargo build --locked --manifest-path _native_v3/Cargo.toml --bin bliss-guidance-essentia
+      - name: Checkout canonical durable resource lease registry
+        uses: actions/checkout@v4
+        with:
+          repository: chrober/lms-bliss-guidance-host
+          ref: b63f5aa3051706f9354f4b1dc2c38e3c49056ff9
+          path: _canonical_lease_host
+          persist-credentials: false
       - name: Verify passive and explicitly experimental bundles against native v3 process
         env:
           ESSENTIA_NATIVE_SPI_V3_BIN: ${{ github.workspace }}/_native_v3/target/debug/bliss-guidance-essentia
           ESSENTIA_NATIVE_SPI_V3_EXPERIMENTAL_BIN: ${{ github.workspace }}/_native_v3/target/debug/bliss-guidance-essentia
+          ESSENTIA_V3_LEASE_HOST_SRC: ${{ github.workspace }}/_canonical_lease_host
           ESSENTIA_NATIVE_SPI_V3_GENERATION_BIN: ${{ github.workspace }}/_native_v3/target/debug/bliss-guidance-essentia
         run: |
           mkdir -p Plugins

@@ -115,4 +115,60 @@ ok(!-e $artifact_path,'job-only artifact removed');
 ok(-f $other->{resources}[0]{path},'other session retains generation');
 Plugins::EssentiaGuidance::V3GenerationBundle::release_after_reap($other,readers_reaped=>1);
 ok(-d $gen,'published generation persists across jobs');
+# Actual upstream resource registry, not a local imitation.
+SKIP: {
+    my $host = $ENV{ESSENTIA_V3_LEASE_HOST_SRC} || '';
+    skip 'canonical v3 resource registry not configured', 18 unless $host;
+    require "$host/Plugins/BlissGuidance/ResourceLease.pm";
+    my $registry = Plugins::BlissGuidance::ResourceLease->new;
+    my $job = $build->(job_id=>'canonical-lease');
+    my $path = $job->{artifacts}[0]{path};
+    my $dbpath = $job->{resources}[0]{path};
+    ok(!eval { Plugins::EssentiaGuidance::V3GenerationBundle::register_host_lease($job,{});1 },
+        'missing canonical hook refused');
+    ok(Plugins::EssentiaGuidance::V3GenerationBundle::register_host_lease($job,{
+        register_resource_lease_v1=>sub {
+            $registry->hold('canonical-lease',$_[0],$job->{resources},$job->{artifacts})
+        },
+    }), 'actual host registry accepts persistent bundle');
+    ok($registry->matches('canonical-lease',$job->{resources},$job->{artifacts}),
+        'canonical launch verifies exact descriptors');
+    my @changed = map {+{%$_,consistency=>{kind=>'snapshot',generation=>'sha256:'.('0'x64)}}} @{$job->{resources}};
+    ok(!$registry->matches('canonical-lease',\@changed,$job->{artifacts}), 'changed descriptor rejected');
+    ok(!eval {Plugins::EssentiaGuidance::V3GenerationBundle::register_host_lease($job,{
+        register_resource_lease_v1=>sub {1}});1},'duplicate registration refused');
+    ok(!$registry->settle('canonical-lease',undef),'missing lifecycle retains lease');
+    ok(!$registry->settle('canonical-lease','unconfirmed'),'uncertain lifecycle retains lease');
+    undef $job;
+    ok(-f $path && -f $dbpath,'registry retains job after caller drops reference');
+    ok($registry->settle('canonical-lease','reaped'),'confirmed reader reap releases job');
+    ok(!-e $path && -f $dbpath,'only job artifact removed');
+    ok(!$registry->settle('canonical-lease','reaped'),'duplicate reap cannot release again');
+    my $never_started = $build->(job_id=>'never-started');
+    my $never_path = $never_started->{artifacts}[0]{path};
+    ok(Plugins::EssentiaGuidance::V3GenerationBundle::register_host_lease($never_started,{
+        register_resource_lease_v1=>sub {
+            $registry->hold('never-started',$_[0],$never_started->{resources},$never_started->{artifacts})
+        },
+    }),'second job registered');
+    ok($registry->settle('never-started','not_started'),'confirmed nonstart releases');
+    ok(!-e $never_path && -f $dbpath,'generation persists after nonstart');
+    my $unknown = $build->(job_id=>'lost-host');
+    my $unknown_path = $unknown->{artifacts}[0]{path};
+    ok(Plugins::EssentiaGuidance::V3GenerationBundle::register_host_lease($unknown,{
+        register_resource_lease_v1=>sub {
+            $registry->hold('lost-host',$_[0],$unknown->{resources},$unknown->{artifacts})
+        },
+    }),'unsettled job registered');
+    undef $unknown;
+    undef $registry;
+    ok(-f $unknown_path && -f $dbpath,'dropping entire in-memory host registry does not delete resources');
+    my $refused = $build->(job_id=>'registration-refused');
+    my $refused_path = $refused->{artifacts}[0]{path};
+    ok(!eval {Plugins::EssentiaGuidance::V3GenerationBundle::register_host_lease($refused,{
+        register_resource_lease_v1=>sub {die 'ambiguous callback failure'}});1},'registration failure propagates');
+    ok(-f $refused_path && -f $dbpath,'ambiguous registration failure retains resources');
+    # All orphan files here are synthetic and the fixture owner confirms
+    # no native reader was started. Test workspace cleanup is then safe.
+}
 done_testing();

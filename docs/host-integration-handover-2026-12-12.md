@@ -1,5 +1,9 @@
 # Host integration handover and analyser coordination — 2026-12-12
 
+## Evening update
+
+See [canonical v3 lease compatibility audit](canonical-v3-lease-audit-2026-12-12.md): Lab now supports durable registered immutable leases; the provider-side registration primitive is implemented, with CI qualification pending. The generic frozen job-context handoff still needs work. Normal discovery remains unavailable. Earlier blanket Lab refusal described below is historical; Better Call Bliss and optimizer gates remain open.
+
 ## Current integration status (15:20 CET)
 
 Canonical v3 resource transport is prepared on feature branches; earlier transport blocker findings below are historical. The SPI at 1ff99b51324db8d3847dcc24b74753204a36b8dd defines `resources_v3` and rejects consistency in legacy resources. Mixer 16ca6f034e4dea55f2a9ee69a4558b2c4cf2b035 and optimizer d77910f841eb903c54b45757db94dc462c0b3972 preserve snapshot/generation-guard values. Mixer verifies successful child exit; optimizer exit-status handling remains open. Shared Perl host c8283989d01ff0fac02ccdff1459eeac845aa180 and Provider Kit 6e63474862b58ce624d25eecc35d54e955e9a4fd now have v3 branches. Lab cf757c0b123fb9bda83e772b1ade089c324688c5 and Better Call Bliss bd248d6c6a41a514975d3644d3a3f2b92ba73a1e intentionally refuse immutable resources until generic lease lifecycle is supported. Preserve this guard. On timeouts/transport failure, an uncertain reader is not a reaped reader; retain generation lease and job artifact until authoritative confirmation. Future factory adapter must use `resources_v3` with empty legacy `resources` and leave channel selection to host. Do not activate or commit a speculative lease API. Native provider integration now has a positive isolated mixer transport gate at e9bb327235e3290c1f317d8685cbefb91d801bbd; CI pending at authoring, no actual Lyrion lifecycle claim. No new physical test, no dependency change, no release, no parallel branch modification.
