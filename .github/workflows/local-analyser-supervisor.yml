@@ -1,0 +1,27 @@
+name: Local analyser supervision fixture
+on:
+  pull_request:
+    paths:
+      - 'EssentiaGuidance/LocalAnalyserSupervisor.pm'
+      - 'tests/local_analyser_supervisor.t'
+      - '.github/workflows/local-analyser-supervisor.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  local-supervisor:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: LMS-Community/slimserver
+          ref: 22303c945722627900ee9fbf20cb615803d1eeff
+          path: _lyrion
+          persist-credentials: false
+          sparse-checkout: |
+            CPAN/Proc/Background.pm
+            CPAN/Proc/Background
+          sparse-checkout-cone-mode: false
+      - name: Test real Lyrion-bundled process supervisor against synthetic child
+        run: PERL5LIB="$PWD/_lyrion/CPAN" prove -lv tests/local_analyser_supervisor.t
