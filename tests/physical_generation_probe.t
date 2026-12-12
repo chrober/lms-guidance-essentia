@@ -64,4 +64,27 @@ SKIP: {
     ok($r->{generation_retained} && $r->{job_artifacts_removed},'lease lifecycle');
     ok(!$r->{actual_lms_track_objects},'row adapter not Track object');
 }
+# New producer can retain mixed exact keys after explicit partial migration.
+# Do not choose a recent key or merge same-family profiles.
+my $mixed=db($feature);
+$mixed->do("INSERT INTO feature_models SELECT 'genre-other',preprocessing_version,aggregation,classes_json,validated_against_essentia FROM feature_models WHERE model_key='genre-pin'");
+$mixed->do("UPDATE feature_tracks SET model_key='genre-other' WHERE track_file='track-3.flac' AND model_id='genre'");
+$mixed->do("UPDATE feature_track_state SET model_key='genre-other' WHERE track_file='track-3.flac' AND model_id='genre'");
+$mixed->disconnect;
+ok(!eval { main::catalogue_tracks($feature,$catalog,$bliss,$music);1 },'mixed model keys require explicit selection');
+my ($mt,$mp,$mc)=main::catalogue_tracks($feature,$catalog,$bliss,$music,{genre=>'genre-pin',moodtheme=>'moodtheme-pin'});
+is($mp->{genre},'genre-pin','explicit old pin preserved on mixed input');
+my $p2=main::publish($feature,$root,main::digest($feature));
+my $bundle=Plugins::EssentiaGuidance::V3GenerationBundle::assemble_pilot_bundle(
+    research_only=>1,experimental_guidance_opt_in=>1,experimental_preview_opt_in=>1,
+    directory=>$root,generation_directory=>$p2->{generation_directory},bliss_db=>$bliss,
+    media_dirs=>[$music],anchors=>[$mt->[0]],host_anchors=>[{anchor_id=>'seed-1',
+        candidate_id=>$mt->[0]->url,lms_urlmd5=>$mt->[0]->urlmd5}],
+    candidates=>[@$mt[1..3]],job_id=>'mixed-exact-pin-test',
+    genre_model_key=>$mp->{genre},moodtheme_model_key=>$mp->{moodtheme},
+    selected_channels=>[map {{channel=>$_,policy=>'bounded_influence',weight=>0.2}} qw(essentia_genre essentia_mood)]);
+is($bundle->{audit}{mapped_tracks},4,'all admitted identities retained');
+is($bundle->{audit}{head_coverage}{genre},3,'incompatible exact Genre withheld');
+is($bundle->{audit}{head_coverage}{moodtheme},4,'compatible Mood unchanged');
+Plugins::EssentiaGuidance::V3GenerationBundle::release_after_reap($bundle,readers_reaped=>1);
 done_testing();

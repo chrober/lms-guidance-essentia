@@ -1,6 +1,6 @@
 # Bliss Guidance: Essentia — Lyrion provider
 
-**Consolidated experimental SPI v3 integration baseline, 11 December 2026.** The native implementation and provider-specific resource builder are verified in isolation. The normal Lyrion discovery facade remains unavailable; no production activation or release.
+**Consolidated experimental host integration handover, 12 December 2026.** The native implementation and provider-specific resource builder are verified in CI and in bounded physical Pi tests. The normal Lyrion discovery facade remains unavailable; no production activation or release.
 
 This plugin owns trusted exact LMS/Bliss/Essentia identities, immutable generation publication, resource leases and future provider-specific settings. The native scoring provider is [bliss-guidance-essentia](https://github.com/chrober/bliss-guidance-essentia/tree/7caf1483edf8cd5933ddeb7bd7215837c6479364), pinned to 7caf1483edf8cd5933ddeb7bd7215837c6479364. The generic host admits candidates, resolves controls and applies influence; no duplicated host or playback runtime. The independent [essentia-similarity](https://github.com/chrober/essentia-similarity) engine and [essentia-analyser](https://github.com/chrober/essentia-analyser) remain separately maintained.
 
@@ -11,14 +11,15 @@ This plugin owns trusted exact LMS/Bliss/Essentia identities, immutable generati
 - Reusable immutable SQLite-v3 generations, explicit release after native reaping. Missing/stale heads abstain; no library scans or audio inference on the server. No automatic generation retirement.
 - Native signed centered-cosine Genre and Mood channels; provisional mean over usable anchors and coverage confidence. Provider-specific control declarations default to zero and are not exposed through legacy discovery.
 - Separate real Lyrion 9.1.2 in-process Track-object test with synthetic features passed; separate actual Windows feature conformance test passed. Neither proves a real-library canonical host session.
-- Qualified four-target native packaging with source/notices; binary uploads remain disabled. Local native staging tool builds from the exact pin in a new private directory, not into live LMS.
+- Qualified four-target native packaging with source/notices; a limited explicitly authorized ARM64 research artifact passed physical Pi execution. Local native staging tool builds from the exact pin in a new private directory, not into live LMS.
 
 ## Next steps
 
-[Consolidation and Pi preflight](docs/experimental-integration-baseline.md) — physical target qualification and closed cohort import before canonical v3 host integration. Full library analysis can continue independently. No change to your active scanner or Lyrion configuration.
+[Host integration handover and analyser coordination](docs/host-integration-handover-2026-12-12.md) — physical target qualification is complete for the bounded pilot; canonical v3 host migration is the next gate. Full library analysis can continue independently. No change to your active scanner or Lyrion configuration.
 
 ## Technical documentation
 
+- [Physical Pi generation publication](docs/physical-generation-publication-2026-12-12.md) and [physical catalog scoring](docs/physical-catalog-identity-results-2026-12-12.md).
 - [Generation resources](docs/spi-v3-generation-resources.md)
 - [Experimental bundle](docs/spi-v3-experimental-bundle.md)
 - [Real Lyrion object gate](docs/real-lyrion-v3-track-object-gate.md)

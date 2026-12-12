@@ -83,7 +83,7 @@ sub publish {
         factory_unavailable=>JSON::PP::true};
 }
 sub catalogue_tracks {
-    my ($feature,$catalog,$bliss,$root)=@_;
+    my ($feature,$catalog,$bliss,$root,$explicit_pins)=@_;
     my $f=read_txn($feature);
     my $keys=$f->selectcol_arrayref(q{SELECT DISTINCT track_file FROM feature_tracks
         WHERE model_id IN ('genre','moodtheme') ORDER BY track_file LIMIT 257});
@@ -91,8 +91,16 @@ sub catalogue_tracks {
     my %pins;
     for my $m (qw(genre moodtheme)) {
         my $p=$f->selectcol_arrayref('SELECT DISTINCT model_key FROM feature_tracks WHERE model_id=?',undef,$m);
-        check(@$p==1 && $p->[0]=~/\A[A-Za-z0-9._:-]{1,128}\z/);
-        $pins{$m}=$p->[0];
+        if ($explicit_pins) {
+            my $pin=$explicit_pins->{$m};
+            check(defined($pin) && $pin=~/\A[A-Za-z0-9._:-]{1,128}\z/
+                && scalar(grep {$_ eq $pin} @$p),"requested exact $m pin unavailable");
+            $pins{$m}=$pin;
+        } else {
+            check(@$p==1 && $p->[0]=~/\A[A-Za-z0-9._:-]{1,128}\z/,
+                "mixed or missing $m keys require explicit pins");
+            $pins{$m}=$p->[0];
+        }
     }
     finish_txn($f);
     my $c=read_txn($catalog);
@@ -159,7 +167,7 @@ sub identity {
     my $feature=$resource->{path};
     my $sha=digest($feature);
     check($resource->{consistency}{generation} eq "sha256:$sha");
-    my ($tracks,$pins,$counts)=catalogue_tracks($feature,$catalog,$bliss,$root);
+    my ($tracks,$pins,$counts)=catalogue_tracks($feature,$catalog,$bliss,$root,$a{pins});
     $lease->release_after_reap(readers_reaped=>1);
     print STDERR 'Catalog identity counts: '.$json->encode($counts)."\n";
     check(@$tracks>=3,'at least three verified catalog rows');
@@ -254,7 +262,7 @@ sub identity {
 sub main {
     my %a;
     GetOptions(\%a,'mode=s','workspace=s','source=s','source-sha256=s','generation=s',
-        'catalog=s','bliss=s','music-root=s','binary=s','binary-sha256=s','offline-research-opt-in')
+        'catalog=s','bliss=s','music-root=s','binary=s','binary-sha256=s','genre-model-key=s','moodtheme-model-key=s','offline-research-opt-in')
         or die "invalid arguments\n";
     check(!@ARGV && $a{'offline-research-opt-in'} && !Plugins::EssentiaGuidance::Provider::guidance_provider_status_v1()->{available});
     my $report;
@@ -262,6 +270,10 @@ sub main {
         $report=publish(@a{qw(source workspace source-sha256)});
     } elsif (($a{mode}||'') eq 'identity') {
         $a{music_root}=$a{'music-root'};$a{binary_sha256}=$a{'binary-sha256'};
+        if (defined($a{'genre-model-key'}) || defined($a{'moodtheme-model-key'})) {
+            check(defined($a{'genre-model-key'}) && defined($a{'moodtheme-model-key'}),'both exact model pins required');
+            $a{pins}={genre=>$a{'genre-model-key'},moodtheme=>$a{'moodtheme-model-key'}};
+        }
         $report=identity(%a);
     } else {die "explicit publish or identity mode required\n"}
     print $json->encode($report)."\n";
