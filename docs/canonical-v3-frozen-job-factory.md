@@ -30,14 +30,15 @@ normal deployment mechanism or permissions UI. Configuration fields:
 research_only=1, experimental_guidance_opt_in=1,
 persistent_storage_confirmed=1, root_witness_confirmed=1, explicit
 experimental_preview_opt_in 0/1, canonical absolute directory (private
-mode), generation_directory, music_root, bliss_db, program, exact
+mode, owned by the running user), generation_directory, music_root, bliss_db, program, exact
 expected_generation (sha256:...), genre_model_key, moodtheme_model_key,
 timeout_ms 100..1500. Caller-owned proof/flags are not independent
 provenance verification. No per-job configuration overrides.
 
 Factory returns empty legacy resources plus exact resources_v3,
 options, artifacts and canonical lease registration. No selected_channels
-in returned config: the host owns those. No release without authoritative
+in returned config: the host owns those. Check selected weight against
+its effective host percentage to catch drift in Lab's wire derivation. No release without authoritative
 reader lifecycle. Uncertain registration/transport outcomes retain files.
 
 Current pinned mixer sends a single score request, native active provider

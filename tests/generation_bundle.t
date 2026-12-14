@@ -188,6 +188,7 @@ if ($ENV{ESSENTIA_LAB_V3_SRC} && $ENV{ESSENTIA_CANONICAL_MIXER_DRIVER}) {
         package Slim::Plugin::Base;
     }
     $INC{'Slim/Plugin/Base.pm'} = __FILE__;
+    $INC{'Plugins/EssentiaGuidance/Provider.pm'} = $INC{'EssentiaGuidance/Provider.pm'};
     require 'EssentiaGuidance/Plugin.pm';
     require "$lab/BlissMixerLab/Plugins/BlissGuidance/Discovery.pm";
     my $adapter = 'Plugins::BlissMixerLab::GuidanceProviderAdapter';
@@ -207,10 +208,8 @@ if ($ENV{ESSENTIA_LAB_V3_SRC} && $ENV{ESSENTIA_CANONICAL_MIXER_DRIVER}) {
         genre_model_key=>'genre-pin',moodtheme_model_key=>'moodtheme-pin'};
     ok(Plugins::EssentiaGuidance::Provider::configure_research_v3($local),
         'explicit owner research configuration enables factory');
-    my ($entry) = $discovery->can('discover')->();
-    # discover returns arrayref in the canonical host; normalize only the
-    # container shape, never descriptor or config contents.
-    $entry = $entry->[0] if ref($entry) eq 'ARRAY';
+    my $discovered = $discovery->can('discover')->();
+    my ($entry) = @{$discovered->{providers}};
     ok($entry->{available}, 'actual generic discovery accepts research v3 descriptor');
     my @seeds = @tracks[0,1];
     my @candidates = @tracks[2,3,4];
@@ -233,6 +232,17 @@ if ($ENV{ESSENTIA_LAB_V3_SRC} && $ENV{ESSENTIA_CANONICAL_MIXER_DRIVER}) {
     $bad->{candidate_tracks}[0]{lms_urlmd5} = 'f'x32;
     ok(!eval {$discovery->can('native_spi_config')->($entry,$resolved->{effective},
         {%$bad,register_resource_lease_v1=>sub {die 'must not register'}});1},'forged frozen binding refused');
+    my $changed = $adapter->can('provider_job_context')->($job,$selected);
+    {
+        local $candidates[0]{md5} = 'e'x32;
+        ok(!eval {$discovery->can('native_spi_config')->($entry,$resolved->{effective},
+            {%$changed,register_resource_lease_v1=>sub {die 'must not register'}});1},'live track identity drift refused');
+    }
+    my $wrong_pin = Plugins::EssentiaGuidance::V3HostFactory->new({
+        %$local,expected_generation=>'sha256:'.('0'x64)});
+    ok(!eval {$wrong_pin->native_config($resolved->{effective},{
+        %{$adapter->can('provider_job_context')->($job,$selected)},
+        register_resource_lease_v1=>sub {die 'must not register'}});1},'local generation pin mismatch refused');
     my $large = $adapter->can('build_job_context')->(\@seeds,[@tracks[2..202]],$selected,{strict=>1});
     ok(!eval {$discovery->can('native_spi_config')->($entry,$resolved->{effective},
         {%$large,register_resource_lease_v1=>sub {die 'must not register'}});1},'overlarge single score cohort refused without truncation');

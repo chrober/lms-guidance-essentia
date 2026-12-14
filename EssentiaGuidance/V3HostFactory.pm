@@ -32,7 +32,9 @@ sub new {
             && ($field =~ /\A(?:directory|generation_directory|music_root)\z/ ? -d $path : -f $path);
     }
     die 'native program not executable' unless -x $local->{program};
-    die 'private workspace permissions required' if (stat($local->{directory}))[2] & 0077;
+    my @workspace = stat($local->{directory});
+    die 'private workspace permissions required' unless @workspace && $workspace[4] == $>
+        && !($workspace[2] & 0077);
     for my $field (qw(genre_model_key moodtheme_model_key)) {
         die 'explicit pinned head required' unless defined($local->{$field}) && !ref($local->{$field})
             && $local->{$field} =~ /\A[A-Za-z0-9._:-]{1,128}\z/;
@@ -97,9 +99,22 @@ sub native_config {
     my $candidates = _tracks($context,0);
     die 'host-selected active channels required' unless ref($context->{selected_channels}) eq 'ARRAY'
         && @{$context->{selected_channels}};
+    my %controls = (essentia_genre=>'genre_influence',essentia_mood=>'mood_influence');
+    die 'host effective policy required' unless ref($policy) eq 'HASH';
     for my $s (@{$context->{selected_channels}}) {
         die 'zero or invalid host selection' unless ref($s) eq 'HASH'
-            && defined($s->{weight}) && !ref($s->{weight}) && $s->{weight} != 0;
+            && defined($s->{channel}) && !ref($s->{channel}) && exists($controls{$s->{channel}})
+            && defined($s->{weight}) && !ref($s->{weight})
+            && "$s->{weight}" =~ /\A[+-]?(?:\d+(?:\.\d*)?|\.\d+)\z/
+            && $s->{weight} != 0;
+        # Lab derives its wire selection from the effective percentage.
+        # Reject a disagreement rather than letting head preparation and
+        # wire selection diverge; never change the host's weights.
+        my $effective = $policy->{$controls{$s->{channel}}};
+        die 'host selection and effective control disagree' unless defined($effective)
+            && !ref($effective) && "$effective" =~ /\A-?\d+\z/
+            && $effective >= -100 && $effective <= 100
+            && abs($effective/100 - $s->{weight}) < 1e-12;
     }
     my $bundle = Plugins::EssentiaGuidance::V3GenerationBundle::assemble_pilot_bundle(
         %$self, media_dirs=>[$self->{music_root}], job_id=>$context->{job_id},
