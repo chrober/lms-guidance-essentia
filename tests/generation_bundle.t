@@ -323,10 +323,13 @@ if ($ENV{ESSENTIA_LAB_V3_SRC} && $ENV{ESSENTIA_CANONICAL_MIXER_DRIVER}) {
     my $signals = sub {
         my ($result)=@_;
         die 'missing real native result' unless $result && ref($result->{v3_signals}) eq 'ARRAY';
-        return [map {+{candidate_id=>$_->{candidate_id},channel=>$_->{channel},
-            score=>$_->{score},confidence=>$_->{confidence}}}
-            sort {$a->{candidate_id} cmp $b->{candidate_id} || $a->{channel} cmp $b->{channel}}
-            @{$result->{v3_signals}}];
+        my %by_identity;
+        for my $signal (@{$result->{v3_signals}}) {
+            my $key = join("\0", @$signal{qw(candidate_id channel)});
+            die 'duplicate native signal' if exists $by_identity{$key};
+            $by_identity{$key} = {score=>$signal->{score},confidence=>$signal->{confidence}};
+        }
+        return \%by_identity;
     };
     is_deeply($signals->($observe_result),$signals->($active_result),
         'zero-weight observation computes the same native scores/confidences');
