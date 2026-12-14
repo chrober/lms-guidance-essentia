@@ -209,3 +209,15 @@ remains unqualified. Native Release benchmark 49358406437 passed on a
 77,774,848-byte synthetic generation: 1/32 anchor median native session
 65.066/78.433 ms, prepare 51.105/51.449 ms, independent hash 49.776 ms.
 ARM64 cloud qualification is next, not Pi or NAS performance proof.
+
+### Confirmed large HTTP failure evidence
+
+Run 49371298929/job 151944522316: 401 candidates, 98,221 encoded
+request bytes, HTTP 413, no response_version or reader_lifecycle,
+valid=false, no selection profiles, artifact and generation retained,
+generation digest unchanged. All five smaller matrix jobs and all
+three provider jobs passed. The large gate remains intentionally red;
+no truncation or HTTP workaround. Shared mixer/Lab/SPI pins remained
+3f6997b/28bb71e/2c22d85 at audit. Native ARM64 measurement on Neoverse-N2
+confirmed preparation dominated by full digest verification, not by
+scoring. See native run 49371184159. No production or Pi claim.
