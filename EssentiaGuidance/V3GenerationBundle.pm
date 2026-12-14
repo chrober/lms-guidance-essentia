@@ -22,7 +22,7 @@ my $job_serial = 0;
 sub _create_private_job {
     my ($directory,$job) = @_;
     for (1..128) {
-        my $token = sha256_hex(join(':',$,time(),++$job_serial,$job));
+        my $token = sha256_hex(join(':',$$,time(),++$job_serial,$job));
         my $path = File::Spec->catdir($directory,'essentia-generation-job-'.$token);
         return $path if mkdir($path,0700);
         die 'private job directory creation failed' unless $! == EEXIST;
