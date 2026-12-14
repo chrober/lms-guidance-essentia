@@ -67,7 +67,11 @@ my %args=(research_only=>1,experimental_guidance_opt_in=>1,experimental_preview_
     genre_model_key=>'genre-pin',moodtheme_model_key=>'moodtheme-pin',
     selected_channels=>[map {{channel=>$_,policy=>'bounded_influence',weight=>0.2}} qw(essentia_genre essentia_mood)]);
 my $build=sub { Plugins::EssentiaGuidance::V3GenerationBundle::assemble_pilot_bundle(%args,@_) };
+srand(9127);
+my $expected_rng=rand();
+srand(9127);
 my $b=$build->();
+is(rand(),$expected_rng,'generation bundle preparation does not consume selection RNG');
 is(scalar(@{$b->{candidates}}),524,'all host-admitted candidates preserved');
 is(scalar(@{$b->{anchors}}),2,'all verified anchors preserved even if missing features');
 is($b->{audit}{mapped_tracks},526,'beyond old identity cap');
@@ -221,7 +225,6 @@ if ($ENV{ESSENTIA_LAB_V3_SRC} && $ENV{ESSENTIA_CANONICAL_MIXER_DRIVER}) {
     my $resolved = {valid=>1,enabled=>1,effective=>{genre_influence=>20,mood_influence=>20}};
     my $job = $adapter->can('build_job_context')->(\@seeds,\@candidates,$selected,{strict=>1});
     my $registry = Plugins::BlissGuidance::ResourceLease->new;
-    my ($lease,$result,$artifact,$config,$wire);
     my $run = sub {
         my ($request) = @_;
         my $err = Symbol::gensym(); my ($in,$out);
@@ -270,7 +273,11 @@ if ($ENV{ESSENTIA_LAB_V3_SRC} && $ENV{ESSENTIA_CANONICAL_MIXER_DRIVER}) {
             job_context=>$frozen,selected_channels=>$policies,observe=>$observe,
             trusted_context=>{register_resource_lease_v1=>sub {$registration=shift;1}},
             native_config=>sub {
+                srand(9127);
+                my $expected=rand();
+                srand(9127);
                 my $cfg=$discovery->can('native_spi_config')->(@_);
+                is(rand(),$expected,'actual factory leaves global Perl selection RNG unchanged');
                 die 'canonical lease not admitted' unless $registry->hold($frozen->{job_id},$registration,
                     $cfg->{resources_v3},$cfg->{artifacts});
                 $artifact=$cfg->{artifacts}[0]{path};
@@ -308,8 +315,12 @@ if ($ENV{ESSENTIA_LAB_V3_SRC} && $ENV{ESSENTIA_CANONICAL_MIXER_DRIVER}) {
                 ok(!$registry->settle($frozen->{job_id},undef),'missing proof still retains');
                 ok(!$registry->settle($frozen->{job_id},'unconfirmed'),'unconfirmed proof still retains');
                 ok(-f $artifact && -f $generation_path,'both files remain during uncertain lifecycle');
+                srand(7719);
+                my $expected=rand();
+                srand(7719);
                 ok($registry->settle($frozen->{job_id},$reply->{reader_lifecycle_v1}),
                     'canonical registry settles actual lifecycle');
+                is(rand(),$expected,'resource cleanup leaves selection RNG unchanged');
                 ok(!-e $artifact && -f $generation_path,'confirmed reap removes only private artifact');
                 $complete->($reply);
             },

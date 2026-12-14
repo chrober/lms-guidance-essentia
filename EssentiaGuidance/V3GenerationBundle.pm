@@ -7,11 +7,28 @@ use Digest::SHA qw(sha256_hex);
 use Encode qw(decode encode FB_CROAK LEAVE_SRC);
 use File::Path qw(remove_tree);
 use File::Spec;
-use File::Temp qw(tempdir tempfile);
+use Errno qw(EEXIST);
+use Fcntl qw(O_WRONLY O_CREAT O_EXCL);
 use JSON::PP ();
 use Plugins::EssentiaGuidance::BoundedSnapshot ();
 use Plugins::EssentiaGuidance::ExactIdentity ();
 use Plugins::EssentiaGuidance::FeatureGeneration ();
+
+# File::Temp uses Perl's process-global rand on supported Perl versions.
+# In a live selection process even a zero-weight observer must not consume
+# those random numbers. Names need uniqueness, not secrecy: the owner-
+# controlled workspace and atomic exclusive creation provide isolation.
+my $job_serial = 0;
+sub _create_private_job {
+    my ($directory,$job) = @_;
+    for (1..128) {
+        my $token = sha256_hex(join(':',$,time(),++$job_serial,$job));
+        my $path = File::Spec->catdir($directory,'essentia-generation-job-'.$token);
+        return $path if mkdir($path,0700);
+        die 'private job directory creation failed' unless $! == EEXIST;
+    }
+    die 'private job directory collision limit';
+}
 
 # Explicit offline pilot API, not a generic host runtime or discovery factory.
 # The caller supplies already-admitted track objects, canonical root and
@@ -64,7 +81,7 @@ sub assemble_pilot_bundle {
             weight => 0+$s->{weight}};
     }
     my $lease = Plugins::EssentiaGuidance::FeatureGeneration::acquire($arg{generation_directory});
-    my $private = tempdir('essentia-generation-job-XXXXXXXX', DIR => $directory, CLEANUP => 0);
+    my $private = _create_private_job($directory,$job);
     my $bundle;
     my $ok = eval {
         my $resource = $lease->resource;
@@ -176,8 +193,9 @@ sub assemble_pilot_bundle {
             schema=>'essentia-exact-track-keys-v1',schema_version=>1,job_id=>$job,tracks=>\@rows
         });
         die 'identity artifact exceeds generation bound' if length($data)>4*1024*1024;
-        my ($fh,$path)=tempfile('exact-keys-XXXXXXXX',DIR=>$private,UNLINK=>0);
-        binmode($fh,':raw');
+        my $path = File::Spec->catfile($private,'exact-keys-v1');
+        sysopen(my $fh,$path,O_WRONLY|O_CREAT|O_EXCL,0600) or die 'artifact creation failed';
+        binmode($fh,':raw') or die 'artifact binary mode failed';
         print {$fh} $data or die 'artifact write failed';
         close $fh or die 'artifact close failed';
         chmod 0400,$path or die 'artifact seal failed';
@@ -209,7 +227,7 @@ sub assemble_pilot_bundle {
 # This is NOT a normal discovery factory. The owner must use persistent
 # private storage (no temporary-directory cleanup on restart), and must
 # not retire published generations or orphan jobs on the basis of lock
-# availability alone. Both existing directories use CLEANUP => 0.
+# availability alone. Neither directory has automatic cleanup.
 # No lifecycle state is inferred locally from timers or process exit.
 sub register_host_lease {
     my ($bundle,$context) = @_;

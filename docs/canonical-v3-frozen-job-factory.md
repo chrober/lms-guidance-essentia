@@ -80,3 +80,17 @@ at 24ea354; fresh CI required for this increment. Full-library hashing,
 200-candidate single-score limit, timing/side-effect isolation and orphan
 lease reconciliation remain separate gates. Observation logs can contain
 private candidate URLs; do not share raw real-library logs.
+
+## In-process random-number isolation
+
+Per-job creation previously used File::Temp::tempdir/tempfile. Perl's
+File::Temp can consume the process-global rand stream, changing subsequent
+host random selection even when influence is zero. Replace only this job
+preparation path with atomic mkdir(0700), collision retries using a hashed
+process/time/serial/job token (no rand), and an exclusive artifact creation
+(0600, then sealed 0400). Names are not secrets; the owner-private workspace
+is required. Offline generation publication is unchanged. The regression
+seeds Perl RNG and compares the next value with and without bundle/factory
+preparation and confirmed cleanup. This covers the measured RNG side effect,
+not all possible provider callbacks, Track methods, host logging, or async
+timing effects. Do not equate RNG neutrality with end-to-end passivity.
