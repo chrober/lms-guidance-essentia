@@ -16,9 +16,9 @@ use Plugins::EssentiaGuidance::Provider ();
 my $root='/probe';
 my $json=JSON::PP->new->canonical->utf8;
 my ($deadline,$stage,$finished);
-my (@objects,@wire,@reply,@profiles,@contexts);
+my (@objects,@wire,@reply,@transport);
 my ($gen,$private,$digest,@source_hash);
-my ($prefs,$original_payload,$original_diagnostics);
+my ($prefs,$original_payload,$original_diagnostics,$original_score);
 sub check { die "$stage: $_[1]" unless $_[0] }
 sub sha {
     open my $f,'<:raw',$_[0] or die 'hash input';
@@ -83,6 +83,8 @@ sub begin_probe {
     require Plugins::BlissMixer::CandidateSelection;
     require Slim::Networking::SimpleAsyncHTTP;
     Slim::Utils::Log->setLogLevelForCategory('plugin.blissmixerlab','DEBUG');
+    Slim::Utils::Log->setLogLevelForCategory('network.asynchttp','DEBUG');
+    Slim::Utils::Log->setLogLevelForCategory('network.asyncdns','DEBUG');
     Slim::Utils::Log->reInit();
     $prefs=preferences('plugin.blissmixerlab');
     $stage='configure_research_generation';
@@ -103,6 +105,7 @@ sub begin_probe {
     # their actual payload/response and artifact existence. No fake HTTP.
     $original_payload=\&Plugins::BlissMixerLab::Plugin::_guidanceHostPayload;
     $original_diagnostics=\&Plugins::BlissMixerLab::Plugin::_dispatchGuidanceDiagnostics;
+    $original_score=\&Plugins::BlissMixerLab::Plugin::_scoreGuidanceThroughMixerAsync;
     {
         no warnings 'redefine';
         *Plugins::BlissMixerLab::Plugin::_guidanceHostPayload=sub {
@@ -110,6 +113,22 @@ sub begin_probe {
             my $artifact=$p->{provider}{artifacts}[0]{path};
             push @wire,{payload=>$json->decode($json->encode($p)),artifact_before=>-f $artifact ? 1:0};
             return $p;
+        };
+        *Plugins::BlissMixerLab::Plugin::_scoreGuidanceThroughMixerAsync=sub {
+            my @args=@_;
+            my $callback=$args[5];
+            $args[5]=sub {
+                my $response=$_[0];
+                push @transport,{type=>'callback',valid=>$response->{valid}?1:0,
+                    diagnostic=>substr($response->{diagnostic}||'',0,400)};
+                return $callback->(@_);
+            };
+            my $ok=eval {$original_score->(@args);1};
+            unless ($ok) {
+                my $error=$@;
+                push @transport,{type=>'exception',diagnostic=>substr("$error",0,400)};
+                die $error;
+            }
         };
         *Plugins::BlissMixerLab::Plugin::_dispatchGuidanceDiagnostics=sub {
             my ($provider,$response)=@_;
@@ -149,7 +168,7 @@ sub run_case {
             check(@$p==($c->{enabled}&&!$c->{observe}?1:0),'observer must not contribute selection profiles');
             check(@wire==$before+($c->{enabled}?1:0),'actual wire count');
             if ($c->{enabled}) {
-                check(@reply==@wire,'native response delivered');
+                check(@reply==@wire,'native response delivered; transport='.$json->encode(\@transport));
                 my ($w,$r)=($wire[-1],$reply[-1]);
                 my $payload=$w->{payload};
                 my $response=$r->{response};

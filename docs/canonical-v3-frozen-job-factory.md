@@ -136,3 +136,13 @@ The prior HTTP test at b1d72d5 failed with no native response delivered
 in observer case (run 49341477917); no end-to-end passivity claim.
 New CI uses the batching pins. Preparation budget, optimizer batching,
 Pi and full DSTM qualification are still open.
+
+Composed batching gate passed at 592d510 (run 49345760952, 369
+assertions across three test files). All seven expected signals including
+positions 201 and 401 passed exact identity/score/confidence checks in
+both active and observation cases; resource digest and release passed.
+The real-Lyrion HTTP probe still failed before a native response
+(run 49345760949, observer case). No cause established from the original
+bounded logs; add transparent callback/exception capture and actual
+server.log collection. This is diagnostic instrumentation, not a bypass
+or production fix. Repin native test inputs to 64c0a1e8cf8aaaade73ce538eedc52ea7eb269a4 (format/harness changes only).

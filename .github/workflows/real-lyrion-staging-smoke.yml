@@ -92,7 +92,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: chrober/bliss-guidance-essentia
-          ref: 5e78e820e6c86eeb51c8bc60265cb62011192e3f
+          ref: 64c0a1e8cf8aaaade73ce538eedc52ea7eb269a4
           path: _native_probe
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@1.97.1
@@ -223,6 +223,7 @@ jobs:
           if [ "$ESSENTIA_CI_LAB_PROBE" = true ]; then
             docker logs essentia-ci-mixer --tail 100 > "$RUNNER_TEMP/essentia-lms-evidence/mixer.log" 2>&1 || true
             if [ -f "$STAGING/probe/result.json" ]; then cp "$STAGING/probe/result.json" "$RUNNER_TEMP/essentia-lms-evidence/probe-result.json"; fi
+            sudo find "$STAGING/config" -type f -name 'server.log' -exec tail -n 300 {} \; > "$RUNNER_TEMP/essentia-lms-evidence/lms-server.log" || true
           fi
           if [ -f "$RUNNER_TEMP/lyrion-catalog-evidence.json" ]; then
             cp "$RUNNER_TEMP/lyrion-catalog-evidence.json" "$RUNNER_TEMP/essentia-lms-evidence/catalog-identity.json"
