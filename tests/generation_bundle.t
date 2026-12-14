@@ -171,4 +171,111 @@ SKIP: {
     # All orphan files here are synthetic and the fixture owner confirms
     # no native reader was started. Test workspace cleanup is then safe.
 }
+# Cross-repository bounded active research gate. Uses actual Lab adapter,
+# actual vendored discovery/registry and actual native mixer guidance::score.
+# Only the plugin-manager bootstrap and synchronous HTTP substitute are test glue.
+if ($ENV{ESSENTIA_LAB_V3_SRC} && $ENV{ESSENTIA_CANONICAL_MIXER_DRIVER}) {
+    require IPC::Open3;
+    require Symbol;
+    my $lab = $ENV{ESSENTIA_LAB_V3_SRC};
+    require "$lab/BlissMixerLab/GuidanceProviderAdapter.pm";
+    {
+        package Slim::Utils::PluginManager;
+        sub enabledPlugins { return ('Plugins::EssentiaGuidance::Plugin') }
+    }
+    $INC{'Slim/Utils/PluginManager.pm'} = __FILE__;
+    {
+        package Slim::Plugin::Base;
+    }
+    $INC{'Slim/Plugin/Base.pm'} = __FILE__;
+    require 'EssentiaGuidance/Plugin.pm';
+    require "$lab/BlissMixerLab/Plugins/BlissGuidance/Discovery.pm";
+    my $adapter = 'Plugins::BlissMixerLab::GuidanceProviderAdapter';
+    my $discovery = 'Plugins::BlissGuidance::Discovery';
+    my $generation_path = File::Spec->catfile($gen,'features.sqlite');
+    my $generation_digest = sub {
+        open my $fh,'<:raw',$generation_path or die $!;
+        my $digest = Digest::SHA->new(256)->addfile($fh)->hexdigest;
+        close $fh; return 'sha256:'.$digest;
+    };
+    my $digest = $generation_digest->();
+    my $native_path = $ENV{ESSENTIA_NATIVE_SPI_V3_GENERATION_BIN};
+    my $local = {research_only=>1,experimental_guidance_opt_in=>1,
+        experimental_preview_opt_in=>1,persistent_storage_confirmed=>1,root_witness_confirmed=>1,
+        directory=>$dir,generation_directory=>$gen,music_root=>$root,bliss_db=>$bliss_file,
+        program=>$native_path,expected_generation=>$digest,timeout_ms=>1500,
+        genre_model_key=>'genre-pin',moodtheme_model_key=>'moodtheme-pin'};
+    ok(Plugins::EssentiaGuidance::Provider::configure_research_v3($local),
+        'explicit owner research configuration enables factory');
+    my ($entry) = $discovery->can('discover')->();
+    # discover returns arrayref in the canonical host; normalize only the
+    # container shape, never descriptor or config contents.
+    $entry = $entry->[0] if ref($entry) eq 'ARRAY';
+    ok($entry->{available}, 'actual generic discovery accepts research v3 descriptor');
+    my @seeds = @tracks[0,1];
+    my @candidates = @tracks[2,3,4];
+    my $selected = $args{selected_channels};
+    my $resolved = {valid=>1,enabled=>1,effective=>{genre_influence=>20,mood_influence=>20}};
+    my $job = $adapter->can('build_job_context')->(\@seeds,\@candidates,$selected,{strict=>1});
+    my $registry = Plugins::BlissGuidance::ResourceLease->new;
+    my ($lease,$result,$artifact,$config,$wire);
+    my $run = sub {
+        my ($request) = @_;
+        my $err = Symbol::gensym(); my ($in,$out);
+        my $pid = IPC::Open3::open3($in,$out,$err,$ENV{ESSENTIA_CANONICAL_MIXER_DRIVER});
+        print {$in} encode_json($request); close $in;
+        my $raw=do {local $/;<$out>}; my $diagnostic=do {local $/;<$err>};
+        close $out; close $err; waitpid($pid,0);
+        die 'native mixer driver failed' if $? || length($diagnostic || '');
+        return decode_json($raw);
+    };
+    my $bad = $adapter->can('provider_job_context')->($job,$selected);
+    $bad->{candidate_tracks}[0]{lms_urlmd5} = 'f'x32;
+    ok(!eval {$discovery->can('native_spi_config')->($entry,$resolved->{effective},
+        {%$bad,register_resource_lease_v1=>sub {die 'must not register'}});1},'forged frozen binding refused');
+    my $large = $adapter->can('build_job_context')->(\@seeds,[@tracks[2..202]],$selected,{strict=>1});
+    ok(!eval {$discovery->can('native_spi_config')->($entry,$resolved->{effective},
+        {%$large,register_resource_lease_v1=>sub {die 'must not register'}});1},'overlarge single score cohort refused without truncation');
+    $adapter->can('score_from_provider_async')->(\@seeds,\@candidates,$entry,$resolved,{
+        job_context=>$job,selected_channels=>$selected,
+        trusted_context=>{register_resource_lease_v1=>sub {$lease=shift;1}},
+        native_config=>sub {
+            $config=$discovery->can('native_spi_config')->(@_);
+            die 'canonical lease not admitted' unless $registry->hold($job->{job_id},$lease,
+                $config->{resources_v3},$config->{artifacts});
+            $artifact=$config->{artifacts}[0]{path};
+            return $config;
+        },
+        score_batch_async=>sub {
+            my ($cfg,$request,$complete)=@_;
+            $wire=$request;
+            ok($registry->matches($job->{job_id},$cfg->{resources_v3},$cfg->{artifacts}),
+                'real registry matches factory resources at launch');
+            is($request->{job_id},$job->{job_id},'frozen job identity preserved');
+            is_deeply($request->{candidates},$job->{candidates},'unchanged native candidate cohort');
+            is_deeply($request->{anchors},$job->{anchors},'unchanged native anchor identities');
+            is($cfg->{resources_v3}[0]{consistency}{generation},$digest,'generation digest in host config');
+            ok(-f $artifact && -f $generation_path,'resources present before actual native reader');
+            my $envelope = {%$request,request_version=>'guidance_host_request_v1',
+                deadline_ms=>$cfg->{timeout_ms},policy=>{selected_channels=>$selected},
+                provider=>{provider_id=>$cfg->{id},map {$_=>$cfg->{$_}}
+                    qw(program argv options resources resources_v3 artifacts)}};
+            my $reply=$run->($envelope);
+            ok($reply->{valid},'actual mixer scores actual Essentia provider');
+            is($reply->{reader_lifecycle_v1},'reaped','actual mixer confirms reader reap');
+            is(scalar(@{$reply->{v3_signals}}),3,'stale/missing heads abstain; expected signals survive');
+            for my $signal (@{$reply->{v3_signals}}) {
+                is($signal->{confidence},0.5,'missing anchor reduces confidence');
+                cmp_ok(abs($signal->{score}-1),'<',1e-10,'independently expected identical profile score');
+            }
+            ok(-f $artifact,'lease retained until host processes lifecycle evidence');
+            ok(!$registry->settle($job->{job_id},undef),'missing proof still retains');
+            ok($registry->settle($job->{job_id},$reply->{reader_lifecycle_v1}),'canonical registry settles actual lifecycle');
+            ok(!-e $artifact && -f $generation_path,'confirmed reap removes only private artifact');
+            $complete->($reply);
+        },
+    },sub {$result=shift});
+    ok($result && $result->{valid},'actual Lab adapter delivers valid native result');
+    is($generation_digest->(),$digest,'immutable generation bytes unchanged across full composed gate');
+}
 done_testing();

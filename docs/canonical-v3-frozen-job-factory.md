@@ -1,0 +1,58 @@
+# Frozen Lab job context: bounded research factory
+
+Pinned Lab 848c8e5bb4b423fd18550ad66ae913da6dbc15d0 passes job_id,
+frozen anchors/candidates, original Track bindings and selected policies
+before native configuration. This closes the missing job-context gate
+described in the [earlier audit](canonical-v3-lease-audit-2026-12-12.md).
+The native provider uses the exact-key artifact; absent database_file
+in the host wire identity is supported. Preserve host's frozen wire
+identities; no substitution, additional candidate admission or policy
+resolution in the provider.
+
+V3HostFactory checks both frozen arrays against original live objects
+(URL and 32-hex LMS URL-MD5, in order), before and after bounded bundle
+construction. Existing V3GenerationBundle verifies canonical root,
+exact Bliss eligibility and matching current feature pins/state/file
+size. Mixed or missing heads abstain. No claim of source audio byte
+attestation or joint catalog-generation proof. The caller must attest
+the root relationship, closed Bliss copy, persistent owner-controlled
+workspace, local native executable and explicit generation/model pins.
+The generation digest in the bundle must equal the configured pin;
+native provider verifies actual generation bytes. No live scanner DB.
+
+The factory is reachable through existing Provider.pm methods after
+an explicit **process-local** configure_research_v3 call by a trusted
+local owner. No startup call, preference, web action, environment
+variable or automatic activation; normal unconfigured discovery remains
+unavailable with unchanged v2 placeholder. The existing controls are
+declared only in configured research mode, both default zero. No
+normal deployment mechanism or permissions UI. Configuration fields:
+research_only=1, experimental_guidance_opt_in=1,
+persistent_storage_confirmed=1, root_witness_confirmed=1, explicit
+experimental_preview_opt_in 0/1, canonical absolute directory (private
+mode), generation_directory, music_root, bliss_db, program, exact
+expected_generation (sha256:...), genre_model_key, moodtheme_model_key,
+timeout_ms 100..1500. Caller-owned proof/flags are not independent
+provenance verification. No per-job configuration overrides.
+
+Factory returns empty legacy resources plus exact resources_v3,
+options, artifacts and canonical lease registration. No selected_channels
+in returned config: the host owns those. No release without authoritative
+reader lifecycle. Uncertain registration/transport outcomes retain files.
+
+Current pinned mixer sends a single score request, native active provider
+supports 1..200 candidates and 1..32 anchors. Reject larger cohorts before
+preparation; never truncate or split behind the host's back. Generic
+batching and native session reuse remain separate host work. Native
+preparation hashes the full generation, so even the 1500 ms bounded
+research deadline does not prove real-library feasibility.
+
+CI adds a composed integration gate with the real Lab adapter/discovery,
+canonical lease registry, unchanged actual mixer guidance::score,
+actual native child and synthetic SQLite/Track fixtures. A test driver
+bridges the synchronous call instead of actual HTTP/Lyrion and uses
+the host's frozen wire identities. It tests positive results, generation
+digest transport, exact head coverage, real lifecycle settlement, no
+source writes and refusal of mismatched/overlarge cohorts. Full
+Lab/Lyrion process, passive observation mode, physical Pi test,
+persistent local configuration and crash reconciliation remain open.

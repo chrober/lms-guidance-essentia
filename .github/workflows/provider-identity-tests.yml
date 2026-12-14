@@ -86,11 +86,33 @@ jobs:
           ref: b63f5aa3051706f9354f4b1dc2c38e3c49056ff9
           path: _canonical_lease_host
           persist-credentials: false
+      - name: Checkout pinned Lab frozen job context
+        uses: actions/checkout@v4
+        with:
+          repository: chrober/lms-blissmixer-lab
+          ref: 848c8e5bb4b423fd18550ad66ae913da6dbc15d0
+          path: _canonical_lab
+          persist-credentials: false
+      - name: Checkout pinned canonical native mixer
+        uses: actions/checkout@v4
+        with:
+          repository: chrober/bliss-mixer
+          ref: 7e330f3e88e4d1fa2d537d1658549efd481cf06e
+          path: _canonical_mixer
+          persist-credentials: false
+      - name: Build test-only driver of unchanged mixer guidance score
+        run: |
+          mkdir -p _canonical_mixer/examples
+          cp tests/upstream_host_contract/essentia_mixer_driver.rs _canonical_mixer/examples/
+          cargo build --locked --manifest-path _canonical_mixer/Cargo.toml --example essentia_mixer_driver
+          git -C _canonical_mixer diff --exit-code -- src Cargo.toml Cargo.lock
       - name: Verify passive and explicitly experimental bundles against native v3 process
         env:
           ESSENTIA_NATIVE_SPI_V3_BIN: ${{ github.workspace }}/_native_v3/target/debug/bliss-guidance-essentia
           ESSENTIA_NATIVE_SPI_V3_EXPERIMENTAL_BIN: ${{ github.workspace }}/_native_v3/target/debug/bliss-guidance-essentia
           ESSENTIA_V3_LEASE_HOST_SRC: ${{ github.workspace }}/_canonical_lease_host
+          ESSENTIA_LAB_V3_SRC: ${{ github.workspace }}/_canonical_lab
+          ESSENTIA_CANONICAL_MIXER_DRIVER: ${{ github.workspace }}/_canonical_mixer/target/debug/examples/essentia_mixer_driver
           ESSENTIA_NATIVE_SPI_V3_GENERATION_BIN: ${{ github.workspace }}/_native_v3/target/debug/bliss-guidance-essentia
         run: |
           mkdir -p Plugins

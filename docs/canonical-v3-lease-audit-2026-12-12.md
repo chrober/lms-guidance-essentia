@@ -1,5 +1,7 @@
 # Canonical v3 lease compatibility audit — 2026-12-12
 
+Update: Lab 848c8e5 provides the previously missing frozen job-context handoff. See [bounded research factory](canonical-v3-frozen-job-factory.md) for the new integration and remaining limits. The missing-handoff findings below are historical.
+
 ## Pinned upstream evidence
 
 - SPI fa81aebac6169504bb4c42780a0431ad40852241: optional reader_lifecycle_v1
