@@ -8,6 +8,7 @@ on:
       - 'scripts/ci_lyrion_catalog_identity.py'
       - 'scripts/ci_lyrion_track_probe.py'
       - 'tests/staging/EssentiaCITrackProbe.pm'
+      - 'tests/staging/EssentiaCILabProbe.pm'
       - '.github/workflows/real-lyrion-staging-smoke.yml'
   workflow_dispatch:
 
@@ -21,7 +22,7 @@ concurrency:
 jobs:
   real-lms-plugin-manager:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
@@ -39,10 +40,16 @@ jobs:
             enable_local: true
             track_catalog: true
             object_probe: true
+          - phase: actual-lab-observation-http
+            enable_local: true
+            track_catalog: true
+            object_probe: true
+            lab_probe: true
     env:
       STAGING_ENABLED: ${{ matrix.enable_local }}
       STAGING_TRACK_CATALOG: ${{ matrix.track_catalog }}
       ESSENTIA_CI_TRACK_PROBE: ${{ matrix.object_probe || false }}
+      ESSENTIA_CI_LAB_PROBE: ${{ matrix.lab_probe || false }}
       IMAGE: lmscommunity/lyrionmusicserver:9.1.2-stable@sha256:a8709abda8a80766274abeb44015189b7e050eb1a6372678dcb077eb8c3a1e21
     steps:
       - uses: actions/checkout@v4
@@ -92,6 +99,33 @@ jobs:
         if: matrix.object_probe
         with:
           targets: x86_64-unknown-linux-musl
+      - name: Checkout pinned Lab observation source
+        if: matrix.lab_probe
+        uses: actions/checkout@v4
+        with:
+          repository: chrober/lms-blissmixer-lab
+          ref: 28bb71e53ae6136dbddab500aa2cfb525041c353
+          path: _lab
+          persist-credentials: false
+      - name: Checkout upstream selection helper
+        if: matrix.lab_probe
+        uses: actions/checkout@v4
+        with:
+          repository: chrober/lms-blissmixer
+          ref: c8f4b5556e52f7099f56eedd053e765a9adea7ff
+          path: _bliss_plugin
+          persist-credentials: false
+      - name: Checkout pinned native mixer
+        if: matrix.lab_probe
+        uses: actions/checkout@v4
+        with:
+          repository: chrober/bliss-mixer
+          ref: 7e330f3e88e4d1fa2d537d1658549efd481cf06e
+          path: _mixer
+          persist-credentials: false
+      - name: Build actual native mixer HTTP server
+        if: matrix.lab_probe
+        run: cargo build --locked --manifest-path _mixer/Cargo.toml --bin bliss-mixer
       - name: Install test-only in-process probe into disposable copy
         if: matrix.object_probe
         run: |
@@ -103,6 +137,15 @@ jobs:
           chmod 777 "$STAGING/probe" "$STAGING/probe/work"
           cp _native_probe/target/x86_64-unknown-linux-musl/debug/bliss-guidance-essentia "$STAGING/probe/provider"
           cp tests/staging/EssentiaCITrackProbe.pm "$STAGING/probe/"
+          if [ "$ESSENTIA_CI_LAB_PROBE" = true ]; then
+            cp tests/staging/EssentiaCILabProbe.pm "$STAGING/probe/"
+            mkdir -p "$STAGING/probe/Plugins/BlissMixer"
+            cp -a _lab/BlissMixerLab "$STAGING/probe/Plugins/"
+            cp _bliss_plugin/BlissMixer/CandidateSelection.pm "$STAGING/probe/Plugins/BlissMixer/"
+            cp _mixer/target/debug/bliss-mixer "$STAGING/probe/mixer"
+            chmod a+rx "$STAGING/probe/mixer"
+            python3 scripts/ci_lyrion_track_probe.py prepare-mixer "$STAGING/probe"
+          fi
           chmod a+rx "$STAGING/probe/provider"
           python3 - <<'PY'
           import os
@@ -111,15 +154,16 @@ jobs:
           source=plugin.read_text()
           anchor="    return $class->SUPER::initPlugin(@_);"
           assert source.count(anchor)==1
+          module="EssentiaCILabProbe" if os.environ["ESSENTIA_CI_LAB_PROBE"]=="true" else "EssentiaCITrackProbe"
           plugin.write_text(source.replace(anchor,
-              "    require '/probe/EssentiaCITrackProbe.pm';\n    EssentiaCITrackProbe::start();\n"+anchor))
+              f"    require '/probe/{module}.pm';\n    {module}::start();\n"+anchor))
           PY
       - name: Start genuine official Lyrion stable image, bound to loopback only
         run: |
           docker pull "$IMAGE"
           PROBE_ARGS=()
           if [ "$ESSENTIA_CI_TRACK_PROBE" = true ]; then
-            PROBE_ARGS=(-e ESSENTIA_CI_TRACK_PROBE=true -v "$STAGING/probe:/probe:rw")
+            PROBE_ARGS=(-e ESSENTIA_CI_TRACK_PROBE=true -e "ESSENTIA_CI_LAB_PROBE=$ESSENTIA_CI_LAB_PROBE" -v "$STAGING/probe:/probe:rw")
           fi
           docker run -d --name essentia-gh-smoke "${PROBE_ARGS[@]}" \
             -e HTTP_PORT=19092 -e TZ=Etc/UTC \
@@ -136,16 +180,50 @@ jobs:
         if: matrix.track_catalog
         run: |
           python3 scripts/ci_lyrion_catalog_identity.py verify "$RUNNER_TEMP/lyrion-catalog-evidence.json"
+      - name: Start actual mixer in LMS network namespace
+        if: matrix.lab_probe
+        run: |
+          set -euo pipefail
+          for i in $(seq 1 60); do
+            test ! -f "$STAGING/probe/lms-ready" || break
+            sleep 1
+          done
+          test -f "$STAGING/probe/lms-ready"
+          OWNER="$(stat -c '%u:%g' "$STAGING/probe/lms-ready")"
+          # Same UID and identical /probe mount, separate process/container.
+          # No published mixer port and no privileged container.
+          docker run -d --name essentia-ci-mixer --network container:essentia-gh-smoke \
+            --user "$OWNER" -v "$STAGING/probe:/probe:rw" ubuntu:24.04 \
+            /probe/mixer --db /probe/mixer.sqlite --address 127.0.0.1 --port 12001
+          for i in $(seq 1 30); do
+            if docker exec essentia-ci-mixer bash -c 'echo > /dev/tcp/127.0.0.1/12001' 2>/dev/null; then exit 0; fi
+            sleep 1
+          done
+          docker logs essentia-ci-mixer
+          exit 1
       - name: Exercise actual Track objects in the running LMS process
         if: matrix.object_probe
         run: |
           python3 scripts/ci_lyrion_track_probe.py prepare "$RUNNER_TEMP/lyrion-catalog-evidence.json" "$STAGING/music" "$STAGING/probe"
-          python3 scripts/ci_lyrion_track_probe.py verify "$STAGING/probe" "$RUNNER_TEMP/lyrion-object-evidence.json"
+          MODE=verify
+          if [ "$ESSENTIA_CI_LAB_PROBE" = true ]; then MODE=verify-lab; fi
+          python3 scripts/ci_lyrion_track_probe.py "$MODE" "$STAGING/probe" "$RUNNER_TEMP/lyrion-object-evidence.json"
+      - name: Verify actual observation debug lines (synthetic catalog only)
+        if: matrix.lab_probe
+        run: |
+          set -euo pipefail
+          { docker logs essentia-gh-smoke 2>&1 || true; find "$STAGING/config" -type f -name 'server.log' -exec cat {} +; } > "$RUNNER_TEMP/lab-debug.log"
+          grep 'Guidance observation: provider=essentia.*channel=essentia_genre.*score=1.000 confidence=1.000' "$RUNNER_TEMP/lab-debug.log"
+          grep 'Guidance observation: provider=essentia.*channel=essentia_mood.*score=-1.000 confidence=1.000' "$RUNNER_TEMP/lab-debug.log"
       - name: Save bounded test evidence (always)
         if: always()
         run: |
           mkdir -p "$RUNNER_TEMP/essentia-lms-evidence"
           docker logs essentia-gh-smoke --tail 300 > "$RUNNER_TEMP/essentia-lms-evidence/container.log" 2>&1 || true
+          if [ "$ESSENTIA_CI_LAB_PROBE" = true ]; then
+            docker logs essentia-ci-mixer --tail 100 > "$RUNNER_TEMP/essentia-lms-evidence/mixer.log" 2>&1 || true
+            if [ -f "$STAGING/probe/result.json" ]; then cp "$STAGING/probe/result.json" "$RUNNER_TEMP/essentia-lms-evidence/probe-result.json"; fi
+          fi
           if [ -f "$RUNNER_TEMP/lyrion-catalog-evidence.json" ]; then
             cp "$RUNNER_TEMP/lyrion-catalog-evidence.json" "$RUNNER_TEMP/essentia-lms-evidence/catalog-identity.json"
           fi
@@ -165,6 +243,7 @@ jobs:
       - name: Destroy the ephemeral Lyrion container
         if: always()
         run: |
+          docker rm -f essentia-ci-mixer || true
           docker rm -f essentia-gh-smoke || true
           case "${STAGING:-}" in
             "$RUNNER_TEMP"/lyrion-essentia-*) sudo rm -rf -- "$STAGING" ;;

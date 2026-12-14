@@ -59,25 +59,47 @@ def prepare(evidence, music, probe):
     pending.rename(probe/"request.json")
 
 
-def verify(probe, destination):
+def prepare_mixer(probe):
+    # Synthetic Bliss startup DB for the actual unmodified native server.
+    columns = ["Tempo","Zcr","MeanSpectralCentroid","StdDevSpectralCentroid",
+               "MeanSpectralRolloff","StdDevSpectralRolloff","MeanSpectralFlatness",
+               "StdDevSpectralFlatness","MeanLoudness","StdDevLoudness"] + [
+                   "Chroma"+str(i) for i in range(1,14)]
+    with closing(sqlite3.connect(probe/"mixer.sqlite")) as db:
+        db.execute("CREATE TABLE TracksV2(File TEXT PRIMARY KEY, Ignore INTEGER, Genre TEXT,"
+                   + ",".join(c+" REAL" for c in columns)+")")
+        db.executemany("INSERT INTO TracksV2 VALUES("+",".join("?" for _ in range(26))+")",
+                       [("essentia-staging/"+name,0,"Fixture",*[(i+j+1)/100 for j in range(23)])
+                        for i,name in enumerate(NAMES)])
+        db.commit()
+    (probe/"mixer.sqlite").chmod(0o666)
+
+
+def verify(probe, destination, lab=False):
     deadline=time.monotonic()+90
     while time.monotonic()<deadline:
         path=probe/"result.json"
         if path.exists():
             result=json.loads(path.read_text(encoding="utf-8"))
             if result.get("status")!="PASS":
-                raise RuntimeError("in-process probe failed: "+str(result.get("stage")))
+                raise RuntimeError("in-process probe failed: "+str(result.get("stage"))+" "+str(result.get("error", "")))
             expected={"actual_lms_track_objects":3,"mapped_tracks":3,
                       "genre_signals":2,"mood_signals":1,
                       "stale_mood_withheld":True,"singleton_equal":True,
                       "source_databases_unchanged":True,"factory_unavailable":True,
                       "native_reaped":True,"job_artifacts_removed":True,
                       "generation_retained":True,"feature_analysis_performed":False}
+            if lab:
+                expected={"actual_lms_track_objects":3,"real_lab_http_requests":3,"native_reaped":3,
+                          "observer_profiles":0,"active_profiles":1,"identical_native_signals":True,
+                          "controlled_selection_equal":True,"frozen_identity_and_digest_preserved":True,
+                          "source_databases_unchanged":True,"all_job_artifacts_released":True,
+                          "generation_retained":True,"full_dstm_test":False}
             for k,v in expected.items():
                 if result.get(k)!=v:
                     raise RuntimeError("missing in-process proof: "+k)
             destination.write_text(json.dumps(result,indent=2)+"\n",encoding="utf-8")
-            print("PASS: actual Slim::Schema::Track -> generation bundle -> native v3 scores")
+            print("PASS: real Lab HTTP guidance gate" if lab else "PASS: actual Slim::Schema::Track -> generation bundle -> native v3 scores")
             print(json.dumps(result,indent=2))
             return
         time.sleep(1)
@@ -87,7 +109,9 @@ def verify(probe, destination):
 if __name__=="__main__":
     if len(sys.argv)==5 and sys.argv[1]=="prepare":
         prepare(*(Path(x) for x in sys.argv[2:]))
-    elif len(sys.argv)==4 and sys.argv[1]=="verify":
-        verify(*(Path(x) for x in sys.argv[2:]))
+    elif len(sys.argv)==4 and sys.argv[1] in ("verify", "verify-lab"):
+        verify(*(Path(x) for x in sys.argv[2:]), lab=sys.argv[1]=="verify-lab")
+    elif len(sys.argv)==3 and sys.argv[1]=="prepare-mixer":
+        prepare_mixer(Path(sys.argv[2]))
     else:
         sys.exit("CI only: prepare EVIDENCE MUSIC PROBE | verify PROBE OUTPUT")

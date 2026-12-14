@@ -94,3 +94,24 @@ seeds Perl RNG and compares the next value with and without bundle/factory
 preparation and confirmed cleanup. This covers the measured RNG side effect,
 not all possible provider callbacks, Track methods, host logging, or async
 timing effects. Do not equate RNG neutrality with end-to-end passivity.
+
+## Real Lab HTTP staging gate
+
+All seven earlier jobs passed at 09cd8b1 (provider run 49339656161,
+real-Lyrion run 49339656168), including active/observation native results
+and RNG neutrality. The next matrix phase uses the official pinned Lyrion
+container, actual catalog Track objects, pinned Lab 28bb71e source, actual
+unmodified mixer 7e330f3 listening on loopback in the same container network
+namespace, and the pinned native Essentia process. The mixer uses a
+synthetic separate startup DB and Ubuntu 24.04 runtime container (tag,
+not digest-pinned); both processes share the private fixture mount and UID.
+No external service, production config or player. Load Lab's actual module
+without initPlugin (which would register DSTM and start other services).
+Call real preference resolution, generic async HTTP path, transparent
+payload/response instrumentation, real registry settlement and actual Lab
+selection helper on the same admitted cohort with fixed RNG callback.
+Disabled, observer zero, observer with nonzero stored controls, active cases;
+verify zero selection profiles, signed native scores, identical signals,
+lease and identity/digest preservation, unchanged bytes and actual debug
+log. This is a bounded real Lyrion/Lab HTTP guidance gate, not the full
+DSTM retrieval/queue/player pipeline or proof of timing isolation. CI pending.
