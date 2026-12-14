@@ -186,6 +186,7 @@ if ($ENV{ESSENTIA_LAB_V3_SRC} && $ENV{ESSENTIA_CANONICAL_MIXER_DRIVER}) {
     $INC{'Slim/Utils/PluginManager.pm'} = __FILE__;
     {
         package Slim::Plugin::Base;
+        sub initPlugin { 1 }
     }
     $INC{'Slim/Plugin/Base.pm'} = __FILE__;
     $INC{'Plugins/EssentiaGuidance/Provider.pm'} = $INC{'EssentiaGuidance/Provider.pm'};
