@@ -234,7 +234,7 @@ sub run_case {
             # Real Lab selection helper on identical admitted cohort; not
             # the full DSTM retrieval/player branch. Fixed random stream.
             my $selected=Plugins::BlissMixerLab::Plugin::_selectWeightedCandidates(
-                [@objects[1,2]],1,0,undef,0,sub {0.41},undef,0,'ci-lab',
+                [@objects[1..$#objects]],1,0,undef,0,sub {0.41},undef,0,'ci-lab',
                 undef,0,0,undef,$p);
             check(ref($selected) eq 'ARRAY' && @$selected==1,'one selected URL');
             push @results,{name=>$c->{name},profiles=>scalar(@$p),selected=>$selected,

@@ -125,6 +125,9 @@ def verify(probe, destination, lab=False):
             if lab:
                 if LARGE_COHORT and result.get("generation_bytes",0) <= 4*1024*1024:
                     raise RuntimeError("large generation not exercised")
+                for field in ("generation_bytes", "generation_publication_ms"):
+                    if not isinstance(result.get(field),(int,float)) or result[field]<0:
+                        raise RuntimeError("missing generation measurement: "+field)
                 for case in result["cases"]:
                     for field in ("elapsed_ms","factory_ms","transport_and_native_ms"):
                         if not isinstance(case.get(field),(int,float)) or case[field]<0:

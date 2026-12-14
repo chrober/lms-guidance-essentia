@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Branch-only real-Lyrion catalog identity gate; no Essentia feature claims.
 
-'prepare' writes three original, deterministic PCM WAV files into a throwaway
-CI /music volume. 'verify' requests a scan of *that* isolated Lyrion server,
-and requires three distinct real catalog IDs with exact local file URLs.
+'prepare' writes three or 402 original, deterministic PCM WAV files into a
+throwaway CI /music volume. 'verify' requests a scan of *that* isolated
+Lyrion server and requires distinct real catalog IDs with exact file URLs.
 No players, plugin providers, native executables or live Pi are involved.
 """
 import json
