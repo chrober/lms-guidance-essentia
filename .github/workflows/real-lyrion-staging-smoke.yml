@@ -45,11 +45,18 @@ jobs:
             track_catalog: true
             object_probe: true
             lab_probe: true
+          - phase: actual-lab-large-cohort-http
+            enable_local: true
+            track_catalog: true
+            object_probe: true
+            lab_probe: true
+            large_cohort: true
     env:
       STAGING_ENABLED: ${{ matrix.enable_local }}
       STAGING_TRACK_CATALOG: ${{ matrix.track_catalog }}
       ESSENTIA_CI_TRACK_PROBE: ${{ matrix.object_probe || false }}
       ESSENTIA_CI_LAB_PROBE: ${{ matrix.lab_probe || false }}
+      ESSENTIA_CI_LARGE_COHORT: ${{ matrix.large_cohort || false }}
       IMAGE: lmscommunity/lyrionmusicserver:9.1.2-stable@sha256:a8709abda8a80766274abeb44015189b7e050eb1a6372678dcb077eb8c3a1e21
     steps:
       - uses: actions/checkout@v4
@@ -125,24 +132,30 @@ jobs:
           persist-credentials: false
       - name: Build actual native mixer HTTP server
         if: matrix.lab_probe
-        run: cargo build --locked --manifest-path _mixer/Cargo.toml --bin bliss-mixer
+        run: |
+          BUILD_ARGS=()
+          if [ "$ESSENTIA_CI_LARGE_COHORT" = true ]; then BUILD_ARGS+=(--release); fi
+          cargo build --locked "${BUILD_ARGS[@]}" --manifest-path _mixer/Cargo.toml --bin bliss-mixer
       - name: Install test-only in-process probe into disposable copy
         if: matrix.object_probe
         run: |
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y musl-tools
-          (cd _native_probe && cargo build --locked --target x86_64-unknown-linux-musl)
+          BUILD_ARGS=()
+          PROFILE=debug
+          if [ "$ESSENTIA_CI_LARGE_COHORT" = true ]; then BUILD_ARGS+=(--release); PROFILE=release; fi
+          (cd _native_probe && cargo build --locked "${BUILD_ARGS[@]}" --target x86_64-unknown-linux-musl)
           mkdir -p "$STAGING/probe/work"
           chmod 777 "$STAGING/probe" "$STAGING/probe/work"
-          cp _native_probe/target/x86_64-unknown-linux-musl/debug/bliss-guidance-essentia "$STAGING/probe/provider"
+          cp _native_probe/target/x86_64-unknown-linux-musl/$PROFILE/bliss-guidance-essentia "$STAGING/probe/provider"
           cp tests/staging/EssentiaCITrackProbe.pm "$STAGING/probe/"
           if [ "$ESSENTIA_CI_LAB_PROBE" = true ]; then
             cp tests/staging/EssentiaCILabProbe.pm "$STAGING/probe/"
             mkdir -p "$STAGING/probe/Plugins/BlissMixer"
             cp -a _lab/BlissMixerLab "$STAGING/probe/Plugins/"
             cp _bliss_plugin/BlissMixer/CandidateSelection.pm "$STAGING/probe/Plugins/BlissMixer/"
-            cp _mixer/target/debug/bliss-mixer "$STAGING/probe/mixer"
+            cp _mixer/target/$PROFILE/bliss-mixer "$STAGING/probe/mixer"
             chmod a+rx "$STAGING/probe/mixer"
             python3 scripts/ci_lyrion_track_probe.py prepare-mixer "$STAGING/probe"
           fi
@@ -163,7 +176,7 @@ jobs:
           docker pull "$IMAGE"
           PROBE_ARGS=()
           if [ "$ESSENTIA_CI_TRACK_PROBE" = true ]; then
-            PROBE_ARGS=(-e ESSENTIA_CI_TRACK_PROBE=true -e "ESSENTIA_CI_LAB_PROBE=$ESSENTIA_CI_LAB_PROBE" -v "$STAGING/probe:/probe:rw")
+            PROBE_ARGS=(-e ESSENTIA_CI_TRACK_PROBE=true -e "ESSENTIA_CI_LAB_PROBE=$ESSENTIA_CI_LAB_PROBE" -e "ESSENTIA_CI_LARGE_COHORT=$ESSENTIA_CI_LARGE_COHORT" -v "$STAGING/probe:/probe:rw")
           fi
           docker run -d --name essentia-gh-smoke "${PROBE_ARGS[@]}" \
             -e HTTP_PORT=19092 -e TZ=Etc/UTC \

@@ -161,3 +161,30 @@ true. Real LMS instrumentation captures JSON using Lab's actual encoder
 without altering the payload and verifies the four wire booleans.
 Re-pin the native provider to 448519e (distribution inventory review,
 all five native workflows successful). Fresh HTTP CI required.
+
+## Qualified real HTTP path and scale gate (2026-12-14)
+
+The JSON XS conversion at 67716d3 fixed the real Lab HTTP failure.
+Run 49356447357/job 151891444638 passed actual LMS catalog Track objects,
+actual async HTTP, valid positive/negative native observations and debug
+logging, exact frozen bindings/digest, confirmed reap cleanup, and equal
+controlled selection. Tiny fixture end-to-end single samples 37/33/35 ms
+(observer/override/active); disabled 2 ms. No Pi performance inference.
+All five staging jobs and all three composed jobs passed.
+
+Add a separate large-cohort matrix phase with 402 real scanned synthetic
+WAV Track objects (one anchor, 401 admitted candidates) and a synthetic
+indexed feature database of 65,136 two-head track records. Background
+rows are not audio files, not Lyrion objects and never admitted; this is
+not a production-schema or real-audio benchmark. Actual fixture signals
+are present in all three score batches (801 expected signals including
+negative Mood at positions 201 and 401; one stale head withheld). Require
+all identities, exact signed scores, native reap, observation/active
+agreement, debug logging, unchanged source bytes, unchanged controlled
+selection. Preserve the small existing gate. Large phase uses release
+native builds; small phase debug builds. Report actual generation bytes,
+once-only publication ms, real factory ms, combined HTTP/native response
+ms and end-to-end case elapsed ms. These timings include test observation
+instrumentation and are single samples without forced cache eviction;
+not a per-native-stage decomposition, full DSTM or Pi/NAS qualification.
+No deadline relaxation. Fresh CI required.
