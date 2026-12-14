@@ -90,7 +90,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: chrober/lms-blissmixer-lab
-          ref: 848c8e5bb4b423fd18550ad66ae913da6dbc15d0
+          ref: 28bb71e53ae6136dbddab500aa2cfb525041c353
           path: _canonical_lab
           persist-credentials: false
       - name: Checkout pinned canonical native mixer

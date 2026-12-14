@@ -171,7 +171,7 @@ SKIP: {
     # All orphan files here are synthetic and the fixture owner confirms
     # no native reader was started. Test workspace cleanup is then safe.
 }
-# Cross-repository bounded active research gate. Uses actual Lab adapter,
+# Cross-repository bounded active and observation research gate. Uses actual Lab adapter,
 # actual vendored discovery/registry and actual native mixer guidance::score.
 # Only the plugin-manager bootstrap and synchronous HTTP substitute are test glue.
 if ($ENV{ESSENTIA_LAB_V3_SRC} && $ENV{ESSENTIA_CANONICAL_MIXER_DRIVER}) {
@@ -179,6 +179,9 @@ if ($ENV{ESSENTIA_LAB_V3_SRC} && $ENV{ESSENTIA_CANONICAL_MIXER_DRIVER}) {
     require Symbol;
     my $lab = $ENV{ESSENTIA_LAB_V3_SRC};
     require "$lab/BlissMixerLab/GuidanceProviderAdapter.pm";
+    require "$lab/BlissMixerLab/GenericGuidanceSelection.pm";
+    $INC{"Plugins/BlissMixerLab/GenericGuidanceSelection.pm"} = "$lab/BlissMixerLab/GenericGuidanceSelection.pm";
+    require "$lab/BlissMixerLab/GenericGuidanceRunner.pm";
     {
         package Slim::Utils::PluginManager;
         sub enabledPlugins { return ('Plugins::EssentiaGuidance::Plugin') }
@@ -247,46 +250,112 @@ if ($ENV{ESSENTIA_LAB_V3_SRC} && $ENV{ESSENTIA_CANONICAL_MIXER_DRIVER}) {
     my $large = $adapter->can('build_job_context')->(\@seeds,[@tracks[2..202]],$selected,{strict=>1});
     ok(!eval {$discovery->can('native_spi_config')->($entry,$resolved->{effective},
         {%$large,register_resource_lease_v1=>sub {die 'must not register'}});1},'overlarge single score cohort refused without truncation');
-    $adapter->can('score_from_provider_async')->(\@seeds,\@candidates,$entry,$resolved,{
-        job_context=>$job,selected_channels=>$selected,
-        trusted_context=>{register_resource_lease_v1=>sub {$lease=shift;1}},
-        native_config=>sub {
-            $config=$discovery->can('native_spi_config')->(@_);
-            die 'canonical lease not admitted' unless $registry->hold($job->{job_id},$lease,
-                $config->{resources_v3},$config->{artifacts});
-            $artifact=$config->{artifacts}[0]{path};
-            return $config;
-        },
-        score_batch_async=>sub {
-            my ($cfg,$request,$complete)=@_;
-            $wire=$request;
-            ok($registry->matches($job->{job_id},$cfg->{resources_v3},$cfg->{artifacts}),
-                'real registry matches factory resources at launch');
-            is($request->{job_id},$job->{job_id},'frozen job identity preserved');
-            is_deeply($request->{candidates},$job->{candidates},'unchanged native candidate cohort');
-            is_deeply($request->{anchors},$job->{anchors},'unchanged native anchor identities');
-            is($cfg->{resources_v3}[0]{consistency}{generation},$digest,'generation digest in host config');
-            ok(-f $artifact && -f $generation_path,'resources present before actual native reader');
-            my $envelope = {%$request,request_version=>'guidance_host_request_v1',
-                deadline_ms=>$cfg->{timeout_ms},policy=>{selected_channels=>$selected},
-                provider=>{provider_id=>$cfg->{id},map {$_=>$cfg->{$_}}
-                    qw(program argv options resources resources_v3 artifacts)}};
-            my $reply=$run->($envelope);
-            ok($reply->{valid},'actual mixer scores actual Essentia provider');
-            is($reply->{reader_lifecycle_v1},'reaped','actual mixer confirms reader reap');
-            is(scalar(@{$reply->{v3_signals}}),3,'stale/missing heads abstain; expected signals survive');
-            for my $signal (@{$reply->{v3_signals}}) {
-                is($signal->{confidence},0.5,'missing anchor reduces confidence');
-                cmp_ok(abs($signal->{score}-1),'<',1e-10,'independently expected identical profile score');
-            }
-            ok(-f $artifact,'lease retained until host processes lifecycle evidence');
-            ok(!$registry->settle($job->{job_id},undef),'missing proof still retains');
-            ok($registry->settle($job->{job_id},$reply->{reader_lifecycle_v1}),'canonical registry settles actual lifecycle');
-            ok(!-e $artifact && -f $generation_path,'confirmed reap removes only private artifact');
-            $complete->($reply);
-        },
-    },sub {$result=shift});
-    ok($result && $result->{valid},'actual Lab adapter delivers valid native result');
+    my $observe_selection = [map {+{%$_,weight=>0}} @$selected];
+    my $mixed = [ {%{$selected->[0]}}, {%{$observe_selection->[1]}} ];
+    ok(!eval {$discovery->can('native_spi_config')->($entry,$resolved->{effective},{
+        %{$adapter->can('provider_job_context')->($job,$mixed)},
+        register_resource_lease_v1=>sub {die 'must not register'}});1},
+        'mixed zero and active selection refused for pinned Lab contract');
+    my $bad_active = [map {+{%$_,weight=>0.7}} @$selected];
+    ok(!eval {$discovery->can('native_spi_config')->($entry,$resolved->{effective},{
+        %{$adapter->can('provider_job_context')->($job,$bad_active)},
+        register_resource_lease_v1=>sub {die 'must not register'}});1},
+        'nonzero selection still requires exact effective control');
+    my $exercise = sub {
+        my ($policies,$effective,$observe) = @_;
+        my $frozen = $adapter->can('build_job_context')->(\@seeds,\@candidates,$policies,{strict=>1});
+        my ($registration,$reply,$result,$artifact);
+        $adapter->can('score_from_provider_async')->(\@seeds,\@candidates,$entry,
+            {valid=>1,enabled=>1,effective=>$effective},{
+            job_context=>$frozen,selected_channels=>$policies,observe=>$observe,
+            trusted_context=>{register_resource_lease_v1=>sub {$registration=shift;1}},
+            native_config=>sub {
+                my $cfg=$discovery->can('native_spi_config')->(@_);
+                die 'canonical lease not admitted' unless $registry->hold($frozen->{job_id},$registration,
+                    $cfg->{resources_v3},$cfg->{artifacts});
+                $artifact=$cfg->{artifacts}[0]{path};
+                return $cfg;
+            },
+            score_batch_async=>sub {
+                my ($cfg,$request,$complete)=@_;
+                ok($registry->matches($frozen->{job_id},$cfg->{resources_v3},$cfg->{artifacts}),
+                    'real registry matches factory resources at launch');
+                is($request->{job_id},$frozen->{job_id},'frozen job identity preserved');
+                is_deeply($request->{candidates},$frozen->{candidates},'unchanged native candidate cohort');
+                is_deeply($request->{anchors},$frozen->{anchors},'unchanged native anchor identities');
+                is_deeply($cfg->{resources},[],'no legacy resource downgrade');
+                is($cfg->{resources_v3}[0]{consistency}{kind},'snapshot','snapshot consistency preserved');
+                is($cfg->{resources_v3}[0]{consistency}{generation},$digest,'generation digest in host config');
+                ok(-f $artifact && -f $generation_path,'resources present before actual native reader');
+                my $wire_selection = $observe ? delete($request->{observation_channels}) : $policies;
+                is_deeply($wire_selection,$policies,'actual adapter preserves observation channel selection');
+                ok(!exists($cfg->{selected_channels}),'provider never supplies host channel policy');
+                # Test transport glue only; Plugin::_guidanceHostPayload is
+                # exercised separately by the upstream Lab contract fixture.
+                my $envelope = {%$request,request_version=>'guidance_host_request_v1',
+                    deadline_ms=>$cfg->{timeout_ms},policy=>{selected_channels=>$wire_selection},
+                    provider=>{provider_id=>$cfg->{id},map {$_=>$cfg->{$_}}
+                        qw(program argv options resources resources_v3 artifacts)}};
+                $reply=$run->($envelope);
+                ok($reply->{valid},'actual mixer scores actual Essentia provider');
+                is($reply->{reader_lifecycle_v1},'reaped','actual mixer confirms reader reap');
+                is(scalar(@{$reply->{v3_signals}}),3,'stale/missing heads abstain; expected signals survive');
+                for my $signal (@{$reply->{v3_signals}}) {
+                    is($signal->{confidence},0.5,'missing anchor reduces confidence');
+                    cmp_ok(abs($signal->{score}-1),'<',1e-10,'independently expected identical profile score');
+                }
+                ok(-f $artifact,'lease retained until host processes lifecycle evidence');
+                ok(!$registry->settle($frozen->{job_id},undef),'missing proof still retains');
+                ok(!$registry->settle($frozen->{job_id},'unconfirmed'),'unconfirmed proof still retains');
+                ok(-f $artifact && -f $generation_path,'both files remain during uncertain lifecycle');
+                ok($registry->settle($frozen->{job_id},$reply->{reader_lifecycle_v1}),
+                    'canonical registry settles actual lifecycle');
+                ok(!-e $artifact && -f $generation_path,'confirmed reap removes only private artifact');
+                $complete->($reply);
+            },
+        },sub {$result=shift});
+        ok($result && $result->{valid},'actual Lab adapter delivers valid native result');
+        return $result;
+    };
+    my $active_result=$exercise->($selected,$resolved->{effective},0);
+    my $observe_result=$exercise->($observe_selection,{genre_influence=>0,mood_influence=>0},1);
+    my $observe_override=$exercise->($observe_selection,{genre_influence=>-75,mood_influence=>90},1);
+    my $signals = sub {
+        my ($result)=@_;
+        die 'missing real native result' unless $result && ref($result->{v3_signals}) eq 'ARRAY';
+        return [map {+{candidate_id=>$_->{candidate_id},channel=>$_->{channel},
+            score=>$_->{score},confidence=>$_->{confidence}}}
+            sort {$a->{candidate_id} cmp $b->{candidate_id} || $a->{channel} cmp $b->{channel}}
+            @{$result->{v3_signals}}];
+    };
+    is_deeply($signals->($observe_result),$signals->($active_result),
+        'zero-weight observation computes the same native scores/confidences');
+    is_deeply($signals->($observe_override),$signals->($active_result),
+        'zero-weight observation also overrides nonzero stored controls without changing native scores');
+    my $active_context={provider=>$entry,policies=>$selected};
+    my $observer_context={provider=>$entry,policies=>$observe_selection,mode=>'observe'};
+    my @ids=map {$_->url} @candidates;
+    my ($active_profiles,$only_profiles,$observations,$mixed_profiles,$mixed_observations);
+    my $runner_score=sub {
+        my ($ctx,$done)=@_;
+        $done->($ctx->{mode} ? $observe_result : $active_result);
+    };
+    Plugins::BlissMixerLab::GenericGuidanceRunner::run([$active_context],\@ids,
+        {score=>$runner_score},sub {$active_profiles=shift});
+    Plugins::BlissMixerLab::GenericGuidanceRunner::run([$observer_context],\@ids,
+        {score=>$runner_score},sub {($only_profiles,$observations)=@_});
+    is_deeply($only_profiles,[],'actual runner returns no selection profiles for native observation');
+    is(scalar(@$observations),1,'actual runner retains separate native observation');
+    my @observed=map {@{$_->{contributions}}} values %{$observations->[0]{by_candidate}};
+    is(scalar(@observed),3,'all validated native observations retained');
+    for my $s (@observed) {
+        cmp_ok($s->{score},'>',0,'observation contains actual nonzero score');
+        is($s->{contribution},0,'observation contribution is exactly zero');
+    }
+    Plugins::BlissMixerLab::GenericGuidanceRunner::run([$active_context,$observer_context],\@ids,
+        {score=>$runner_score},sub {($mixed_profiles,$mixed_observations)=@_});
+    is_deeply($mixed_profiles,$active_profiles,'mixed runner keeps active selection profiles unchanged');
+    is_deeply($mixed_observations,$observations,'mixed runner keeps observation separate');
     is($generation_digest->(),$digest,'immutable generation bytes unchanged across full composed gate');
 }
 done_testing();

@@ -97,25 +97,31 @@ sub native_config {
         && ref($context->{register_resource_lease_v1}) eq 'CODE';
     my $anchors = _tracks($context,1);
     my $candidates = _tracks($context,0);
-    die 'host-selected active channels required' unless ref($context->{selected_channels}) eq 'ARRAY'
+    die 'host-selected channels required' unless ref($context->{selected_channels}) eq 'ARRAY'
         && @{$context->{selected_channels}};
     my %controls = (essentia_genre=>'genre_influence',essentia_mood=>'mood_influence');
     die 'host effective policy required' unless ref($policy) eq 'HASH';
+    my ($zero,$active) = (0,0);
     for my $s (@{$context->{selected_channels}}) {
-        die 'zero or invalid host selection' unless ref($s) eq 'HASH'
+        die 'invalid host selection' unless ref($s) eq 'HASH'
             && defined($s->{channel}) && !ref($s->{channel}) && exists($controls{$s->{channel}})
             && defined($s->{weight}) && !ref($s->{weight})
             && "$s->{weight}" =~ /\A[+-]?(?:\d+(?:\.\d*)?|\.\d+)\z/
-            && $s->{weight} != 0;
-        # Lab derives its wire selection from the effective percentage.
-        # Reject a disagreement rather than letting head preparation and
-        # wire selection diverge; never change the host's weights.
+            && $s->{weight} >= -1 && $s->{weight} <= 1;
+        $s->{weight} == 0 ? $zero++ : $active++;
+        # Lab's observer context selects all supported channels at zero,
+        # even when stored effective percentages are nonzero. The host
+        # owns mode/selection; the factory only prepares requested heads.
+        # Active selections still have to match the effective percentage.
         my $effective = $policy->{$controls{$s->{channel}}};
         die 'host selection and effective control disagree' unless defined($effective)
             && !ref($effective) && "$effective" =~ /\A-?\d+\z/
             && $effective >= -100 && $effective <= 100
-            && abs($effective/100 - $s->{weight}) < 1e-12;
+            && ($s->{weight} == 0 || abs($effective/100 - $s->{weight}) < 1e-12);
     }
+    # The pinned Lab contract emits either all-zero observation selections
+    # or all-nonzero active selections for one provider, never a mixture.
+    die 'mixed observation and active host selection' if $zero && $active;
     my $bundle = Plugins::EssentiaGuidance::V3GenerationBundle::assemble_pilot_bundle(
         %$self, media_dirs=>[$self->{music_root}], job_id=>$context->{job_id},
         anchors=>$anchors, host_anchors=>$context->{anchors}, candidates=>$candidates,

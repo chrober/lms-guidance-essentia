@@ -1,6 +1,6 @@
 # Frozen Lab job context: bounded research factory
 
-Pinned Lab 848c8e5bb4b423fd18550ad66ae913da6dbc15d0 passes job_id,
+Lab 848c8e5bb4b423fd18550ad66ae913da6dbc15d0 introduced the frozen job context; the composed gate now pins 28bb71e53ae6136dbddab500aa2cfb525041c353. Lab passes job_id,
 frozen anchors/candidates, original Track bindings and selected policies
 before native configuration. This closes the missing job-context gate
 described in the [earlier audit](canonical-v3-lease-audit-2026-12-12.md).
@@ -37,8 +37,13 @@ provenance verification. No per-job configuration overrides.
 
 Factory returns empty legacy resources plus exact resources_v3,
 options, artifacts and canonical lease registration. No selected_channels
-in returned config: the host owns those. Check selected weight against
-its effective host percentage to catch drift in Lab's wire derivation. No release without authoritative
+in returned config: the host owns those. For active channels check the selected
+weight against its effective host percentage. The pinned Lab observation
+contract (5a0e777 and 28bb71e) supplies all-zero bounded-influence selections,
+including when stored effective controls are nonzero. Accept these as head
+requests without changing any weights, enabling native scoring for observation.
+Reject mixed zero/nonzero selections (not emitted by this Lab contract). No
+provider-side observation preference or automatic enablement. No release without authoritative
 reader lifecycle. Uncertain registration/transport outcomes retain files.
 
 Current pinned mixer sends a single score request, native active provider
@@ -55,5 +60,23 @@ bridges the synchronous call instead of actual HTTP/Lyrion and uses
 the host's frozen wire identities. It tests positive results, generation
 digest transport, exact head coverage, real lifecycle settlement, no
 source writes and refusal of mismatched/overlarge cohorts. Full
-Lab/Lyrion process, passive observation mode, physical Pi test,
-persistent local configuration and crash reconciliation remain open.
+Lab/Lyrion process, physical Pi test, persistent local configuration and
+crash reconciliation remain open.
+
+## Observation qualification extension
+
+The composed gate now exercises active and all-zero observation selections
+with zero and nonzero stored controls using the actual pinned adapter and
+native host. It checks matching raw scores/confidences, frozen identities,
+empty legacy resources, preserved snapshot digest, retention on missing or
+unconfirmed lifecycle and cleanup only after native reap. Actual Lab runner
+consumes those real results: observer-only profiles empty, observations
+nonzero with zero contribution, mixed active selection profiles unchanged.
+The test uses synthetic Track objects and synchronous test transport glue,
+not the actual Plugin.pm HTTP callback, preference resolution, debug logger,
+playlist path or asynchronous Lyrion lifecycle. No full end-to-end passivity
+claim. Existing active gate and real-Lyrion Track-object staging were green
+at 24ea354; fresh CI required for this increment. Full-library hashing,
+200-candidate single-score limit, timing/side-effect isolation and orphan
+lease reconciliation remain separate gates. Observation logs can contain
+private candidate URLs; do not share raw real-library logs.
