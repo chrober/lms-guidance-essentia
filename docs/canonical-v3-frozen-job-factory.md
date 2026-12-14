@@ -188,3 +188,24 @@ ms and end-to-end case elapsed ms. These timings include test observation
 instrumentation and are single samples without forced cache eviction;
 not a per-native-stage decomposition, full DSTM or Pi/NAS qualification.
 No deadline relaxation. Fresh CI required.
+
+## Scaled HTTP result and transport boundary (2026-12-14)
+
+At b012b99 all three provider jobs and five smaller Lyrion matrix
+phases passed. The large HTTP job 151896553173 (run 49357785369)
+failed at the first observer: `413 Payload Too Large`, valid=false,
+no native response. Actual mixer 3f6997b pins Actix Web 3.3.3 and
+registers `/api/guidance/score` with web::Json<GuidanceHostRequestV1>
+without a route-specific JsonConfig limit. This is a generic transport
+boundary; do not truncate the admitted cohort, weaken identities, send
+independent HTTP batches or infer not_started from an unversioned HTTP
+error. Keep the scale gate failing until the generic host supports it.
+The next run captures exact encoded body byte count and retained-artifact,
+generation digest and neutral-profile evidence on the failure path;
+no host modifications or bypass. Separate small debug fixture measured
+33/33/30 ms end-to-end (observer/override/active), 2/3/2 ms factory,
+22/20/20 ms HTTP/native, 28,672-byte generation. Large-scale latency
+remains unqualified. Native Release benchmark 49358406437 passed on a
+77,774,848-byte synthetic generation: 1/32 anchor median native session
+65.066/78.433 ms, prepare 51.105/51.449 ms, independent hash 49.776 ms.
+ARM64 cloud qualification is next, not Pi or NAS performance proof.

@@ -2,6 +2,7 @@ package EssentiaCILabProbe;
 # Disposable CI only. No plugin initialization, player or queue mutation.
 use strict;
 use warnings;
+use bytes ();
 use JSON::PP ();
 use Digest::SHA;
 use Scalar::Util qw(blessed);
@@ -126,7 +127,9 @@ sub begin_probe {
         *Plugins::BlissMixerLab::Plugin::_guidanceHostPayload=sub {
             my $p=$original_payload->(@_);
             my $artifact=$p->{provider}{artifacts}[0]{path};
-            push @wire,{payload=>$json->decode(Plugins::BlissMixerLab::Plugin::to_json($p)),artifact_before=>-f $artifact ? 1:0};
+            my $encoded=Plugins::BlissMixerLab::Plugin::to_json($p);
+            push @wire,{payload=>$json->decode($encoded),payload_bytes=>bytes::length($encoded),
+                artifact_before=>-f $artifact ? 1:0};
             $wire[-1]{sent_at}=Time::HiRes::time();
             return $p;
         };
@@ -136,6 +139,8 @@ sub begin_probe {
             $args[5]=sub {
                 my $response=$_[0];
                 push @transport,{type=>'callback',valid=>$response->{valid}?1:0,
+                    response_version=>$response->{response_version}||'',
+                    reader_lifecycle=>$response->{reader_lifecycle_v1}||'',
                     diagnostic=>substr($response->{diagnostic}||'',0,400)};
                 return $callback->(@_);
             };
@@ -185,7 +190,22 @@ sub run_case {
             check(@$p==($c->{enabled}&&!$c->{observe}?1:0),'observer must not contribute selection profiles');
             check(@wire==$before+($c->{enabled}?1:0),'actual wire count');
             if ($c->{enabled}) {
-                check(@reply==@wire,'native response delivered; transport='.$json->encode(\@transport));
+                if (@reply!=@wire) {
+                    my $w=$wire[-1];
+                    my $artifact=$w->{payload}{provider}{artifacts}[0]{path};
+                    my $failure={payload_bytes=>$w->{payload_bytes},
+                        candidates=>scalar(@{$w->{payload}{candidates}}),
+                        artifact_retained=>-f $artifact?JSON::PP::true:JSON::PP::false,
+                        generation_retained=>-f "$gen/features.sqlite"?JSON::PP::true:JSON::PP::false,
+                        generation_digest_unchanged=>sha("$gen/features.sqlite") eq substr($digest,7)
+                            ?JSON::PP::true:JSON::PP::false,
+                        selection_profiles=>scalar(@$p),transport=>$transport[-1]};
+                    # Keep this a failing scale gate. A generic HTTP error is
+                    # not a versioned reader-lifecycle proof.
+                    finish({status=>'FAIL',stage=>$stage,error=>'native response not delivered: '.$json->encode($failure),
+                        transport_failure=>$failure});
+                    return;
+                }
                 my ($w,$r)=($wire[-1],$reply[-1]);
                 my $payload=$w->{payload};
                 my $response=$r->{response};
@@ -239,6 +259,7 @@ sub run_case {
             check(ref($selected) eq 'ARRAY' && @$selected==1,'one selected URL');
             push @results,{name=>$c->{name},profiles=>scalar(@$p),selected=>$selected,
                 elapsed_ms=>int((Time::HiRes::time()-$begin)*1000),
+                payload_bytes=>$c->{enabled}?$wire[-1]{payload_bytes}:0,
                 factory_ms=>$c->{enabled}?$factory_ms[-1]:0,
                 transport_and_native_ms=>$c->{enabled}?int(($reply[-1]{received_at}-$wire[-1]{sent_at})*1000):0};
             Slim::Utils::Timers::setTimer(__PACKAGE__,Time::HiRes::time()+0.1,sub { guarded(sub {run_case($i+1)}) });
