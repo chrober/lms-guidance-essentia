@@ -115,3 +115,24 @@ verify zero selection profiles, signed native scores, identical signals,
 lease and identity/digest preservation, unchanged bytes and actual debug
 log. This is a bounded real Lyrion/Lab HTTP guidance gate, not the full
 DSTM retrieval/queue/player pipeline or proof of timing isolation. CI pending.
+
+## Batching update (2026-12-14)
+
+The earlier 200-candidate **cohort** limit is superseded by negotiated
+bounded_score_batches_v1: SPI 2c22d85, mixer 3f6997b, native provider
+5e78e820e6c86eeb51c8bc60265cb62011192e3f. The provider manifest advertises 200 per score, not per job.
+The factory keeps the existing 4096 total identity cap (anchors plus
+candidates), max 32 anchors, 4 MiB artifact bound and snapshot lease.
+No provider-side truncation, no host policy rewriting. The composed
+fixture now passes 401 candidates with scoreable tracks at positions
+201 and 401, compares exact scores/coverage and zero-weight observation
+against the small reference, and retains the same digest and lifecycle
+assertions. It calls the actual mixer scoring function; transport glue
+is not the real HTTP callback. The upstream mixer transcript test checks
+one prepare, batch lengths and invalid later batch rejection. Later-batch
+non-log diagnostics are not complete; do not infer total coverage from
+first-batch details or sum cumulative provider request counters.
+The prior HTTP test at b1d72d5 failed with no native response delivered
+in observer case (run 49341477917); no end-to-end passivity claim.
+New CI uses the batching pins. Preparation budget, optimizer batching,
+Pi and full DSTM qualification are still open.

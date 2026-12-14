@@ -41,7 +41,7 @@ for my $i (0..525) {
     open my $f,'>:raw',$file or die $!; print {$f} 'audio'; close $f;
     push @tracks,GenerationTrack->new("file:///host/$key",$file,sprintf('%032x',$i+1));
     $bliss->do('INSERT INTO TracksV2 VALUES(?,0)',undef,$key);
-    next if $i==1 || $i>3;
+    next if $i==1 || ($i>3 && $i!=202 && $i!=402);
     for my $model ('genre','moodtheme') {
         my $n=$model eq 'genre'?87:56;
         my $insert=$side->prepare('INSERT INTO feature_tracks VALUES(?,?,?,?,?,?)');
@@ -75,7 +75,7 @@ is(rand(),$expected_rng,'generation bundle preparation does not consume selectio
 is(scalar(@{$b->{candidates}}),524,'all host-admitted candidates preserved');
 is(scalar(@{$b->{anchors}}),2,'all verified anchors preserved even if missing features');
 is($b->{audit}{mapped_tracks},526,'beyond old identity cap');
-is_deeply($b->{audit}{head_coverage},{genre=>3,moodtheme=>2},'per-head verified coverage');
+is_deeply($b->{audit}{head_coverage},{genre=>5,moodtheme=>4},'per-head verified coverage');
 ok(-s $b->{resources}[0]{path}>4*1024*1024,'real larger immutable SQLite');
 ok(!$b->{audit}{source_bytes_verified},'not audio byte attestation');
 my $other=$build->(job_id=>'another-job');
@@ -93,7 +93,7 @@ SKIP: {
     skip 'native generation fixture not configured',8 unless $native && -x $native;
     require IPC::Open3; require Symbol;
     my @requests=(
-        {type=>'describe',spi_version=>3,protocol=>'bliss-guidance-jsonl-v3',supported_scopes=>['global'],supported_host_policies=>['bounded_influence'],preparation_capabilities=>[]},
+        {type=>'describe',spi_version=>3,protocol=>'bliss-guidance-jsonl-v3',supported_scopes=>['global'],supported_host_policies=>['bounded_influence'],preparation_capabilities=>['bounded_score_batches_v1']},
         {type=>'prepare',spi_version=>3,map {$_=>$b->{$_}} qw(job_id options artifacts resources anchors selected_channels)},
         {type=>'score',spi_version=>3,request_id=>'batch',context=>$b->{context},candidates=>[@{$b->{candidates}}[0..199]]},
         {type=>'score',spi_version=>3,request_id=>'singleton',context=>$b->{context},candidates=>[$b->{candidates}[0]]},
@@ -250,9 +250,11 @@ if ($ENV{ESSENTIA_LAB_V3_SRC} && $ENV{ESSENTIA_CANONICAL_MIXER_DRIVER}) {
     ok(!eval {$wrong_pin->native_config($resolved->{effective},{
         %{$adapter->can('provider_job_context')->($job,$selected)},
         register_resource_lease_v1=>sub {die 'must not register'}});1},'local generation pin mismatch refused');
-    my $large = $adapter->can('build_job_context')->(\@seeds,[@tracks[2..202]],$selected,{strict=>1});
+    my $large = $adapter->can('provider_job_context')->($job,$selected);
+    $large->{candidates}=[($large->{candidates}[0]) x 4096];
+    $large->{candidate_tracks}=[($large->{candidate_tracks}[0]) x 4096];
     ok(!eval {$discovery->can('native_spi_config')->($entry,$resolved->{effective},
-        {%$large,register_resource_lease_v1=>sub {die 'must not register'}});1},'overlarge single score cohort refused without truncation');
+        {%$large,register_resource_lease_v1=>sub {die 'must not register'}});1},'overlarge generation identity cohort refused');
     my $observe_selection = [map {+{%$_,weight=>0}} @$selected];
     my $mixed = [ {%{$selected->[0]}}, {%{$observe_selection->[1]}} ];
     ok(!eval {$discovery->can('native_spi_config')->($entry,$resolved->{effective},{
@@ -265,7 +267,8 @@ if ($ENV{ESSENTIA_LAB_V3_SRC} && $ENV{ESSENTIA_CANONICAL_MIXER_DRIVER}) {
         register_resource_lease_v1=>sub {die 'must not register'}});1},
         'nonzero selection still requires exact effective control');
     my $exercise = sub {
-        my ($policies,$effective,$observe) = @_;
+        my ($policies,$effective,$observe,$expected_signals) = @_;
+        $expected_signals //= 3;
         my $frozen = $adapter->can('build_job_context')->(\@seeds,\@candidates,$policies,{strict=>1});
         my ($registration,$reply,$result,$artifact);
         $adapter->can('score_from_provider_async')->(\@seeds,\@candidates,$entry,
@@ -306,7 +309,7 @@ if ($ENV{ESSENTIA_LAB_V3_SRC} && $ENV{ESSENTIA_CANONICAL_MIXER_DRIVER}) {
                 $reply=$run->($envelope);
                 ok($reply->{valid},'actual mixer scores actual Essentia provider');
                 is($reply->{reader_lifecycle_v1},'reaped','actual mixer confirms reader reap');
-                is(scalar(@{$reply->{v3_signals}}),3,'stale/missing heads abstain; expected signals survive');
+                is(scalar(@{$reply->{v3_signals}}),$expected_signals,'stale/missing heads abstain; expected signals survive');
                 for my $signal (@{$reply->{v3_signals}}) {
                     is($signal->{confidence},0.5,'missing anchor reduces confidence');
                     cmp_ok(abs($signal->{score}-1),'<',1e-10,'independently expected identical profile score');
@@ -370,6 +373,35 @@ if ($ENV{ESSENTIA_LAB_V3_SRC} && $ENV{ESSENTIA_CANONICAL_MIXER_DRIVER}) {
         {score=>$runner_score},sub {($mixed_profiles,$mixed_observations)=@_});
     is_deeply($mixed_profiles,$active_profiles,'mixed runner keeps active selection profiles unchanged');
     is_deeply($mixed_observations,$observations,'mixed runner keeps observation separate');
+    # Complete frozen job crosses two batch boundaries. Features are
+    # deliberately present in each batch, so truncation cannot pass.
+    @candidates=@tracks[2..402];
+    my $batched_active=$exercise->($selected,$resolved->{effective},0,7);
+    my $batched_observe=$exercise->($observe_selection,{genre_influence=>0,mood_influence=>0},1,7);
+    my $expected = $signals->($active_result);
+    for my $i (202,402) {
+        for my $channel (qw(essentia_genre essentia_mood)) {
+            $expected->{join("\0",$tracks[$i]->url,$channel)}={score=>1,confidence=>0.5};
+        }
+    }
+    # Numerical comparison uses the same tolerance as each score test;
+    # expected keys include valid candidates in the second and third batch.
+    my $active_map=$signals->($batched_active);
+    is_deeply([sort keys %$active_map],[sort keys %$expected],
+        '401 admitted candidates: exact signals including positions 201 and 401');
+    for my $key (keys %$expected) {
+        ok(exists($active_map->{$key}),'expected identity across batches');
+        next unless exists $active_map->{$key};
+        cmp_ok(abs($active_map->{$key}{score}-$expected->{$key}{score}),'<',1e-10,'batch-invariant score');
+        is($active_map->{$key}{confidence},$expected->{$key}{confidence},'batch-invariant confidence');
+    }
+    is_deeply($signals->($batched_observe),$active_map,'all-zero observation retains every batched signal');
+    my ($batched_profiles,$batched_observations);
+    my @large_ids=map {$_->url} @candidates;
+    Plugins::BlissMixerLab::GenericGuidanceRunner::run([$observer_context],\@large_ids,
+        {score=>sub {$_[1]->($batched_observe)}},sub {($batched_profiles,$batched_observations)=@_});
+    is_deeply($batched_profiles,[],'batched observation still returns no selection profile');
+    is(scalar(keys %{$batched_observations->[0]{by_candidate}}),4,'observations include all four scoreable candidates');
     is($generation_digest->(),$digest,'immutable generation bytes unchanged across full composed gate');
 }
 done_testing();

@@ -97,7 +97,7 @@ sub poll {
             return $json->decode($line);
         };
         my $desc=$exchange->({type=>'describe',spi_version=>3,protocol=>'bliss-guidance-jsonl-v3',
-            supported_scopes=>['global'],supported_host_policies=>['bounded_influence'],preparation_capabilities=>[]});
+            supported_scopes=>['global'],supported_host_policies=>['bounded_influence'],preparation_capabilities=>['bounded_score_batches_v1']});
         check($desc->{spi_version}==3 && $desc->{provider_id} eq 'essentia-guidance');
         my $p=$exchange->({type=>'prepare',spi_version=>3,
             map {$_=>$bundle->{$_}} qw(job_id options artifacts resources anchors selected_channels)});

@@ -68,7 +68,7 @@ sub _tracks {
     my ($context,$anchor) = @_;
     my ($ids,$bindings) = $anchor ? @$context{qw(anchors anchor_tracks)}
                                  : @$context{qw(candidates candidate_tracks)};
-    my $max = $anchor ? 32 : 200;
+    my $max = $anchor ? 32 : 4095;
     die 'unsupported bounded frozen cohort' unless ref($ids) eq 'ARRAY'
         && ref($bindings) eq 'ARRAY' && @$ids == @$bindings && @$ids >= 1 && @$ids <= $max;
     my (%seen,@tracks);
@@ -97,6 +97,7 @@ sub native_config {
         && ref($context->{register_resource_lease_v1}) eq 'CODE';
     my $anchors = _tracks($context,1);
     my $candidates = _tracks($context,0);
+    die 'generation identity cohort exceeds bound' if @$anchors + @$candidates > 4096;
     die 'host-selected channels required' unless ref($context->{selected_channels}) eq 'ARRAY'
         && @{$context->{selected_channels}};
     my %controls = (essentia_genre=>'genre_influence',essentia_mood=>'mood_influence');

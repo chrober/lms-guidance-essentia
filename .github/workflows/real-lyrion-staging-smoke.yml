@@ -92,7 +92,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: chrober/bliss-guidance-essentia
-          ref: 7caf1483edf8cd5933ddeb7bd7215837c6479364
+          ref: 5e78e820e6c86eeb51c8bc60265cb62011192e3f
           path: _native_probe
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@1.97.1
@@ -120,7 +120,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: chrober/bliss-mixer
-          ref: 7e330f3e88e4d1fa2d537d1658549efd481cf06e
+          ref: 3f6997b01ef7edd2ed38b465418667defc1e0124
           path: _mixer
           persist-credentials: false
       - name: Build actual native mixer HTTP server
