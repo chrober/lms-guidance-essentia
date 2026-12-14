@@ -181,6 +181,7 @@ SKIP: {
 if ($ENV{ESSENTIA_LAB_V3_SRC} && $ENV{ESSENTIA_CANONICAL_MIXER_DRIVER}) {
     require IPC::Open3;
     require Symbol;
+    require JSON::XS; # actual host encoding backend, not a PP-only substitute
     my $lab = $ENV{ESSENTIA_LAB_V3_SRC};
     require "$lab/BlissMixerLab/GuidanceProviderAdapter.pm";
     require "$lab/BlissMixerLab/GenericGuidanceSelection.pm";
@@ -225,11 +226,26 @@ if ($ENV{ESSENTIA_LAB_V3_SRC} && $ENV{ESSENTIA_CANONICAL_MIXER_DRIVER}) {
     my $resolved = {valid=>1,enabled=>1,effective=>{genre_influence=>20,mood_influence=>20}};
     my $job = $adapter->can('build_job_context')->(\@seeds,\@candidates,$selected,{strict=>1});
     my $registry = Plugins::BlissGuidance::ResourceLease->new;
+    my $bool_options = Plugins::EssentiaGuidance::V3HostFactory::_host_options({
+        experimental_guidance_opt_in=>JSON::PP::true,
+        experimental_preview_opt_in=>JSON::PP::false,
+        large_snapshot_opt_in=>JSON::PP::true,
+        verified_head_coverage_opt_in=>JSON::PP::true,
+        genre_model_key=>'genre-pin',
+    });
+    my $roundtrip = decode_json(JSON::XS::encode_json($bool_options));
+    is_deeply($roundtrip,{
+        experimental_guidance_opt_in=>JSON::PP::true,
+        experimental_preview_opt_in=>JSON::PP::false,
+        large_snapshot_opt_in=>JSON::PP::true,
+        verified_head_coverage_opt_in=>JSON::PP::true,
+        genre_model_key=>'genre-pin',
+    },'host JSON::XS encodes actual true and false options, not numeric flags');
     my $run = sub {
         my ($request) = @_;
         my $err = Symbol::gensym(); my ($in,$out);
         my $pid = IPC::Open3::open3($in,$out,$err,$ENV{ESSENTIA_CANONICAL_MIXER_DRIVER});
-        print {$in} encode_json($request); close $in;
+        print {$in} JSON::XS::encode_json($request); close $in;
         my $raw=do {local $/;<$out>}; my $diagnostic=do {local $/;<$err>};
         close $out; close $err; waitpid($pid,0);
         die 'native mixer driver failed' if $? || length($diagnostic || '');

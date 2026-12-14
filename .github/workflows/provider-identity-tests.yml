@@ -25,7 +25,7 @@ jobs:
       - name: Install offline Perl SQLite dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install --yes libdbi-perl libdbd-sqlite3-perl liburi-perl
+          sudo apt-get install --yes libdbi-perl libdbd-sqlite3-perl liburi-perl libjson-xs-perl
       - name: Verify provider-owned read-only identity and bounded projection
         run: |
           mkdir -p Plugins
@@ -68,12 +68,12 @@ jobs:
       - name: Install offline Perl SQLite dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install --yes libdbi-perl libdbd-sqlite3-perl liburi-perl
+          sudo apt-get install --yes libdbi-perl libdbd-sqlite3-perl liburi-perl libjson-xs-perl
       - name: Checkout pinned native v3 research provider
         uses: actions/checkout@v4
         with:
           repository: chrober/bliss-guidance-essentia
-          ref: 64c0a1e8cf8aaaade73ce538eedc52ea7eb269a4
+          ref: 448519ed12fac98c1d1bc6122e3f15a8b9710bfc
           path: _native_v3
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@1.97.1

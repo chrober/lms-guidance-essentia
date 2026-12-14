@@ -91,6 +91,19 @@ sub _tracks {
     return \@tracks;
 }
 
+# Only the already validated, provider-owned JSON options cross this
+# boundary. Older JSON::XS in LMS cannot encode JSON::PP Boolean objects.
+# Use the same backend as LMS's JSON::XS::VersionOneAndTwo wrapper when
+# that backend is loaded; retain the PP-only offline helper contract.
+# Never enable allow_blessed/convert_blessed or turn booleans into integers.
+sub _host_options {
+    my ($options) = @_;
+    return $options unless $INC{'JSON/XS.pm'};
+    my $decode = JSON::XS->can('decode_json') || JSON::XS->can('from_json')
+        or die 'loaded host JSON backend cannot decode options';
+    return $decode->(JSON::PP->new->utf8->encode($options));
+}
+
 sub native_config {
     my ($self,$policy,$context) = @_;
     die 'canonical frozen job and lease hook required' unless ref($context) eq 'HASH'
@@ -128,10 +141,12 @@ sub native_config {
         anchors=>$anchors, host_anchors=>$context->{anchors}, candidates=>$candidates,
         selected_channels=>$context->{selected_channels},
     );
+    my $host_options;
     my $ok = eval {
         _tracks($context,1); _tracks($context,0);
         die 'generation differs from local pin' unless
             $bundle->{resources}[0]{consistency}{generation} eq $self->{expected_generation};
+        $host_options = _host_options($bundle->{options});
         1;
     };
     unless ($ok) {
@@ -140,7 +155,7 @@ sub native_config {
     }
     my $config = {
         id=>'essentia-guidance', spi_version=>3, program=>$self->{program}, argv=>[],
-        timeout_ms=>0+$self->{timeout_ms}, options=>$bundle->{options},
+        timeout_ms=>0+$self->{timeout_ms}, options=>$host_options,
         artifacts=>$bundle->{artifacts}, resources=>[], resources_v3=>$bundle->{resources},
     };
     # Once registration is attempted, only the canonical lifecycle settles it.

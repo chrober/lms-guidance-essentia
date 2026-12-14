@@ -111,7 +111,7 @@ sub begin_probe {
         *Plugins::BlissMixerLab::Plugin::_guidanceHostPayload=sub {
             my $p=$original_payload->(@_);
             my $artifact=$p->{provider}{artifacts}[0]{path};
-            push @wire,{payload=>$json->decode($json->encode($p)),artifact_before=>-f $artifact ? 1:0};
+            push @wire,{payload=>$json->decode(Plugins::BlissMixerLab::Plugin::to_json($p)),artifact_before=>-f $artifact ? 1:0};
             return $p;
         };
         *Plugins::BlissMixerLab::Plugin::_scoreGuidanceThroughMixerAsync=sub {
@@ -133,7 +133,7 @@ sub begin_probe {
         *Plugins::BlissMixerLab::Plugin::_dispatchGuidanceDiagnostics=sub {
             my ($provider,$response)=@_;
             my $artifact=$wire[-1]{payload}{provider}{artifacts}[0]{path};
-            push @reply,{response=>$json->decode($json->encode($response)),artifact_at_response=>-f $artifact ? 1:0};
+            push @reply,{response=>$json->decode(Plugins::BlissMixerLab::Plugin::to_json($response)),artifact_at_response=>-f $artifact ? 1:0};
             return $original_diagnostics->(@_);
         };
     }
@@ -176,6 +176,11 @@ sub run_case {
                 check($response->{valid} && $response->{reader_lifecycle_v1} eq 'reaped','actual valid native reap');
                 check(!-e $payload->{provider}{artifacts}[0]{path},'host settled job artifact');
                 check(-f "$gen/features.sqlite",'generation retained');
+                for my $flag (qw(experimental_guidance_opt_in experimental_preview_opt_in
+                        large_snapshot_opt_in verified_head_coverage_opt_in)) {
+                    check(JSON::PP::is_bool($payload->{provider}{options}{$flag})
+                        && $payload->{provider}{options}{$flag},'actual wire boolean: '.$flag);
+                }
                 check(!@{$payload->{provider}{resources}},'empty legacy resources');
                 check($payload->{provider}{resources_v3}[0]{consistency}{kind} eq 'snapshot','snapshot preserved');
                 check($payload->{provider}{resources_v3}[0]{consistency}{generation} eq $digest,'generation digest preserved');

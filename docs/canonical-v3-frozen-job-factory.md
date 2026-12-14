@@ -146,3 +146,18 @@ The real-Lyrion HTTP probe still failed before a native response
 bounded logs; add transparent callback/exception capture and actual
 server.log collection. This is diagnostic instrumentation, not a bypass
 or production fix. Repin native test inputs to 64c0a1e8cf8aaaade73ce538eedc52ea7eb269a4 (format/harness changes only).
+
+## LMS JSON encoder compatibility
+
+Run 49346551709 isolated the actual HTTP failure to Lab Plugin.pm line
+2091: JSON::XS rejected blessed JSON::PP booleans (before POST). The
+factory now converts only its already validated native options through
+the loaded XS decoder, preserving genuine booleans; offline bundles
+remain PP-based. No global JSON settings, host changes, arbitrary blessed
+serialization or weakening of explicit opt-ins. Conversion happens before
+lease registration so a failure can clean up the unlaunched job. The
+composed test uses XS for the native request and tests false as well as
+true. Real LMS instrumentation captures JSON using Lab's actual encoder
+without altering the payload and verifies the four wire booleans.
+Re-pin the native provider to 448519e (distribution inventory review,
+all five native workflows successful). Fresh HTTP CI required.
