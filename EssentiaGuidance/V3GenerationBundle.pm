@@ -7,11 +7,28 @@ use Digest::SHA qw(sha256_hex);
 use Encode qw(decode encode FB_CROAK LEAVE_SRC);
 use File::Path qw(remove_tree);
 use File::Spec;
-use File::Temp qw(tempdir tempfile);
+use Errno qw(EEXIST);
+use Fcntl qw(O_WRONLY O_CREAT O_EXCL);
 use JSON::PP ();
 use Plugins::EssentiaGuidance::BoundedSnapshot ();
 use Plugins::EssentiaGuidance::ExactIdentity ();
 use Plugins::EssentiaGuidance::FeatureGeneration ();
+
+# File::Temp uses Perl's process-global rand on supported Perl versions.
+# In a live selection process even a zero-weight observer must not consume
+# those random numbers. Names need uniqueness, not secrecy: the owner-
+# controlled workspace and atomic exclusive creation provide isolation.
+my $job_serial = 0;
+sub _create_private_job {
+    my ($directory,$job) = @_;
+    for (1..128) {
+        my $token = sha256_hex(join(':',$$,time(),++$job_serial,$job));
+        my $path = File::Spec->catdir($directory,'essentia-generation-job-'.$token);
+        return $path if mkdir($path,0700);
+        die 'private job directory creation failed' unless $! == EEXIST;
+    }
+    die 'private job directory collision limit';
+}
 
 # Explicit offline pilot API, not a generic host runtime or discovery factory.
 # The caller supplies already-admitted track objects, canonical root and
@@ -64,7 +81,7 @@ sub assemble_pilot_bundle {
             weight => 0+$s->{weight}};
     }
     my $lease = Plugins::EssentiaGuidance::FeatureGeneration::acquire($arg{generation_directory});
-    my $private = tempdir('essentia-generation-job-XXXXXXXX', DIR => $directory, CLEANUP => 0);
+    my $private = _create_private_job($directory,$job);
     my $bundle;
     my $ok = eval {
         my $resource = $lease->resource;
@@ -176,8 +193,9 @@ sub assemble_pilot_bundle {
             schema=>'essentia-exact-track-keys-v1',schema_version=>1,job_id=>$job,tracks=>\@rows
         });
         die 'identity artifact exceeds generation bound' if length($data)>4*1024*1024;
-        my ($fh,$path)=tempfile('exact-keys-XXXXXXXX',DIR=>$private,UNLINK=>0);
-        binmode($fh,':raw');
+        my $path = File::Spec->catfile($private,'exact-keys-v1');
+        sysopen(my $fh,$path,O_WRONLY|O_CREAT|O_EXCL,0600) or die 'artifact creation failed';
+        binmode($fh,':raw') or die 'artifact binary mode failed';
         print {$fh} $data or die 'artifact write failed';
         close $fh or die 'artifact close failed';
         chmod 0400,$path or die 'artifact seal failed';
@@ -205,6 +223,59 @@ sub assemble_pilot_bundle {
     return $bundle;
 }
 
+# Bind an explicitly prepared offline bundle to the canonical v3 host hook.
+# This is NOT a normal discovery factory. The owner must use persistent
+# private storage (no temporary-directory cleanup on restart), and must
+# not retire published generations or orphan jobs on the basis of lock
+# availability alone. Neither directory has automatic cleanup.
+# No lifecycle state is inferred locally from timers or process exit.
+sub register_host_lease {
+    my ($bundle,$context) = @_;
+    die 'canonical resource lease hook required' unless ref($context) eq 'HASH'
+        && ref($context->{register_resource_lease_v1}) eq 'CODE';
+    die 'invalid or already registered generation job' unless ref($bundle) eq 'HASH'
+        && $bundle->{lease} && $bundle->{private_directory}
+        && !$bundle->{host_lease_registration_attempted}
+        && ref($bundle->{resources}) eq 'ARRAY' && @{$bundle->{resources}} == 1
+        && ref($bundle->{artifacts}) eq 'ARRAY' && @{$bundle->{artifacts}} == 1;
+    my $json = JSON::PP->new->canonical->utf8;
+    my $resources = $bundle->{resources};
+    my $artifacts = $bundle->{artifacts};
+    die 'generation resource descriptor drift' unless
+        $json->encode($resources->[0]) eq $json->encode($bundle->{lease}->resource);
+    my $dir = $bundle->{private_directory};
+    die 'private job directory unavailable' unless -d $dir && !-l $dir
+        && defined(abs_path($dir)) && abs_path($dir) eq $dir;
+    my $artifact = $artifacts->[0];
+    die 'invalid private identity artifact' unless ref($artifact) eq 'HASH'
+        && ($artifact->{kind} || '') eq 'essentia-exact-track-keys-v1'
+        && defined($artifact->{path}) && !ref($artifact->{path})
+        && $artifact->{path} =~ /\A\Q$dir\E\/exact-keys-[A-Za-z0-9_]+\z/
+        && -f $artifact->{path} && !-l $artifact->{path}
+        && defined(abs_path($artifact->{path})) && abs_path($artifact->{path}) eq $artifact->{path}
+        && defined($artifact->{sha256}) && !ref($artifact->{sha256})
+        && $artifact->{sha256} =~ /\A[a-f0-9]{64}\z/;
+    # Snapshot descriptor values are independent of later caller mutations.
+    my $registered_resources = $json->decode($json->encode($resources));
+    my $registered_artifacts = $json->decode($json->encode($artifacts));
+    $bundle->{host_lease_registration_attempted} = 1;
+    my $released = 0;
+    my $release = sub {
+        return 1 if $released;
+        release_after_reap($bundle,readers_reaped=>1);
+        $released = 1;
+        return 1;
+    };
+    # Once the callback is entered, failure may be ambiguous. Retain all
+    # resources; do not pretend that registration failure proves no reader.
+    my $accepted = $context->{register_resource_lease_v1}->({
+        durable=>1, guard=>$bundle, resources=>$registered_resources,
+        artifacts=>$registered_artifacts, release=>$release,
+    });
+    die 'resource lease registration refused' unless $accepted;
+    return 1;
+}
+
 # Caller must retain bundle while child lives; no implicit destruction or
 # generation deletion. Only this job's private artifact directory is removed.
 sub release_after_reap {
@@ -213,8 +284,14 @@ sub release_after_reap {
         && !ref($arg{readers_reaped}) && "$arg{readers_reaped}" eq '1';
     die 'invalid generation job' unless ref($bundle) eq 'HASH' && $bundle->{lease}
         && $bundle->{private_directory};
+    # Cleanup failure must throw: the canonical registry retains the lease
+    # when its release callback fails. Do not silently report successful
+    # release after a partial removal. A retry can remove the remainder.
+    my $errors;
+    remove_tree($bundle->{private_directory},{error=>\$errors});
+    die 'private job cleanup failed' if ($errors && @$errors)
+        || -e $bundle->{private_directory} || -l $bundle->{private_directory};
     $bundle->{lease}->release_after_reap(readers_reaped=>1);
-    remove_tree($bundle->{private_directory});
     delete $bundle->{lease};
     return 1;
 }

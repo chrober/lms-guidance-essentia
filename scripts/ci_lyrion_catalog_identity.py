@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Branch-only real-Lyrion catalog identity gate; no Essentia feature claims.
 
-'prepare' writes three original, deterministic PCM WAV files into a throwaway
-CI /music volume. 'verify' requests a scan of *that* isolated Lyrion server,
-and requires three distinct real catalog IDs with exact local file URLs.
+'prepare' writes three or 402 original, deterministic PCM WAV files into a
+throwaway CI /music volume. 'verify' requests a scan of *that* isolated
+Lyrion server and requires distinct real catalog IDs with exact file URLs.
 No players, plugin providers, native executables or live Pi are involved.
 """
 import json
@@ -17,7 +17,9 @@ from urllib.parse import unquote, urlsplit
 from urllib.request import Request, urlopen
 import wave
 
-BASENAMES = ("seed.wav", "candidate-a.wav", "candidate-b.wav")
+LARGE_COHORT = os.environ.get("ESSENTIA_CI_LARGE_COHORT") == "true"
+BASENAMES = ("seed.wav", "candidate-a.wav", "candidate-b.wav") + (
+    tuple(f"candidate-{i:03d}.wav" for i in range(3, 402)) if LARGE_COHORT else ())
 RELATIVE_DIR = "essentia-staging"
 BASE = "http://127.0.0.1:19092/jsonrpc.js"
 
@@ -31,7 +33,7 @@ def prepare(music_dir):
             handle.setnchannels(1)
             handle.setsampwidth(2)
             handle.setframerate(8000)
-            frequency = 330 + index * 110
+            frequency = 330 + index * 110 if index < 3 else 700 + index * 7
             samples = b"".join(
                 struct.pack("<h", round(2500 * math.sin(
                     2 * math.pi * frequency * frame / 8000)))
@@ -39,7 +41,7 @@ def prepare(music_dir):
             )
             handle.writeframes(samples)
     assert len(list(target.iterdir())) == len(BASENAMES)
-    print("PASS: three deterministic synthetic PCM WAV sources prepared (no user audio)")
+    print(f"PASS: {len(BASENAMES)} deterministic synthetic PCM WAV sources prepared (no user audio)")
 
 
 def rpc(command):
@@ -106,16 +108,29 @@ def verify(evidence):
     last_observation = "no catalog rows yet"
     while time.monotonic() < deadline:
         try:
-            result = rpc(["songs", 0, 10, "tags:uf"])
-            rows = read_track_rows(result)
+            rows = {}
+            for offset in range(0, len(BASENAMES), 100):
+                result = rpc(["songs", offset, 100, "tags:uf"])
+                page = read_track_rows(result)
+                if rows.keys() & page.keys():
+                    raise ValueError("duplicate identity across catalog pages")
+                rows.update(page)
+                if len(page) < 100:
+                    break
             last_observation = "catalog rows: " + str(len(rows))
             if (len(rows) == len(BASENAMES)
                     and set(rows) == set(BASENAMES)
+                    and len({row['lms_track_id'] for row in rows.values()}) == len(BASENAMES)
                     and str(result.get("rescan", "0")) not in ("1", "true")):
                 # The same documented catalog query supports an exact
                 # track_id filter. Query each ID independently; do not
                 # assume songinfo has the same JSON-RPC nesting as songs.
-                for filename, row in rows.items():
+                # For the larger fixture every row is subsequently checked
+                # against an actual Track object; separately round-trip the
+                # seed, small reference and both sides of each batch boundary.
+                names = [BASENAMES[i] for i in (0, 1, 2, 200, 201, 400, 401)] if LARGE_COHORT else BASENAMES
+                for filename in names:
+                    row = rows[filename]
                     detail = rpc(["songs", 0, 2,
                                   "track_id:" + str(row["lms_track_id"]), "tags:u"])
                     lookup = read_track_rows(detail)
@@ -128,13 +143,14 @@ def verify(evidence):
                          "kind": "synthetic-audio-real-lms-catalog",
                          "feature_analysis_performed": False,
                          "native_spi_invoked": False,
+                         "filtered_roundtrip_count": len(names),
                          "tracks": [rows[key] for key in BASENAMES]}
                 dest = Path(evidence)
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 dest.write_text(json.dumps(proof, indent=2, sort_keys=True) + "\n",
                                 encoding="utf-8")
-                print("PASS: three real scanned Lyrion catalog IDs and source URLs round-trip")
-                for name in BASENAMES:
+                print(f"PASS: {len(BASENAMES)} distinct real scanned Lyrion catalog IDs and source URLs; {len(names)} filtered round-trips")
+                for name in names:
                     print("  " + name + ": catalog id " + str(rows[name]["lms_track_id"]))
                 print("PASS: no feature data, native scoring or active playlist influence")
                 return

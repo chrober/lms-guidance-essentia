@@ -428,7 +428,7 @@ SKIP: {
     my @requests = (
         {type => 'describe', spi_version => 3, protocol => 'bliss-guidance-jsonl-v3',
             supported_scopes => ['global'], supported_host_policies => ['bounded_influence'],
-            preparation_capabilities => []},
+            preparation_capabilities => ['bounded_score_batches_v1']},
         {type => 'prepare', spi_version => 3,
             map { $_ => $v3_bundle->{$_} } qw(job_id options artifacts resources anchors selected_channels)},
         {type => 'score', spi_version => 3, request_id => 'v3-imported',
@@ -511,7 +511,7 @@ SKIP: {
     my @requests = (
         {type => 'describe', spi_version => 3, protocol => 'bliss-guidance-jsonl-v3',
             supported_scopes => ['global'], supported_host_policies => ['bounded_influence'],
-            preparation_capabilities => []},
+            preparation_capabilities => ['bounded_score_batches_v1']},
         {type => 'prepare', spi_version => 3,
             map { $_ => $active_bundle->{$_} } qw(job_id options artifacts resources anchors selected_channels)},
         {type => 'score', spi_version => 3, request_id => 'active-imported',
