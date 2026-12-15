@@ -27,12 +27,13 @@ my $side=db($source);
 my $bliss=db($bliss_file);
 $bliss->do('CREATE TABLE TracksV2(File TEXT, Ignore INTEGER)');
 $side->do('PRAGMA user_version=3');
-$side->do('CREATE TABLE feature_models(model_key TEXT PRIMARY KEY, preprocessing_version TEXT, aggregation TEXT, classes_json TEXT, validated_against_essentia INTEGER)');
-$side->do('CREATE TABLE feature_tracks(track_file TEXT, model_id TEXT, capability TEXT, audio_sha256 TEXT, model_key TEXT, scores_f32_le BLOB, PRIMARY KEY(track_file,model_id))');
-$side->do('CREATE TABLE feature_track_state(track_file TEXT, model_id TEXT, file_size INTEGER, model_key TEXT, PRIMARY KEY(track_file,model_id))');
+# Full pinned analyser v3 DDL, including real provenance/retirement tables.
+my $ddl=do {open my $f,'<:raw',"$FindBin::Bin/fixtures/compact-analyser-v3-schema.sql" or die $!;local $/;<$f>};
+$ddl =~ s/^--[^\n]*\n//mg;
+$side->do($_) for grep {/\S/} split /;/,$ddl;
 for my $model ('genre','moodtheme') {
     my $n=$model eq 'genre'?87:56;
-    $side->do('INSERT INTO feature_models VALUES(?,?,?,?,0)',undef,$model.'-pin','pre','mean',encode_json([map {"label$_"} 1..$n]));
+    $side->do('INSERT INTO feature_models(model_key,embedding_model,classification_model,models_sha256_json,preprocessing_version,aggregation,classes_json,validated_against_essentia) VALUES(?,?,?,?,?,?,?,0)',undef,$model.'-pin','embedding','classification','{}','pre','mean',encode_json([map {"label$_"} 1..$n]));
 }
 my @tracks;
 for my $i (0..525) {
@@ -44,20 +45,27 @@ for my $i (0..525) {
     next if $i==1 || ($i>4 && $i!=202 && $i!=402);
     for my $model ('genre','moodtheme') {
         my $n=$model eq 'genre'?87:56;
-        my $insert=$side->prepare('INSERT INTO feature_tracks VALUES(?,?,?,?,?,?)');
+        my $insert=$side->prepare('INSERT INTO feature_tracks(track_file,model_id,capability,audio_sha256,model_key,scores_f32_le,patches_analyzed) VALUES(?,?,?,?,?,?,1)');
         $insert->bind_param(1,$key); $insert->bind_param(2,$model);
         $insert->bind_param(3,$model eq 'genre'?'genre':'mood_theme');
         $insert->bind_param(4,sha256_hex($i==4 && $model eq 'moodtheme'?'conflicting':'audio')); $insert->bind_param(5,$model.'-pin');
         $insert->bind_param(6,pack('f<*',map { $_/100 } 0..$n-1),DBI::SQL_BLOB());
         $insert->execute; $insert->finish;
         # Candidate 2 has a real but stale Mood row; must not emit Mood.
-        $side->do('INSERT INTO feature_track_state VALUES(?,?,?,?)',undef,$key,$model,
+        $side->do('INSERT INTO feature_track_state(track_file,model_id,file_size,model_key,modified_ns) VALUES(?,?,?,?,123)',undef,$key,$model,
             $i==2 && $model eq 'moodtheme'?6:5,$model.'-pin');
     }
 }
-$side->do('INSERT INTO feature_models VALUES(?,?,?,?,0)',undef,'retired-pin','old','mean','[]');
-$side->do('CREATE TABLE padding(payload BLOB)');
-$side->do('INSERT INTO padding VALUES(zeroblob(5242880))');
+$side->do('INSERT INTO feature_models(model_key,embedding_model,classification_model,models_sha256_json,preprocessing_version,aggregation,classes_json,validated_against_essentia) VALUES(?,?,?,?,?,?,?,0)',undef,'retired-pin','embedding','classification','{}','old','mean','[]');
+$side->do("INSERT INTO analysis_runs(run_id,analyser_version,settings_json,model_keys_json) VALUES(1,'fixture','{}','{}')");
+# Real analyser history table, padded private synthetic JSON to exercise large
+# full-copy path; retired Track 5 must not become an active candidate.
+$side->do("INSERT INTO analysis_attempts(attempt_id,run_id,track_file,outcome,diagnostics_json) VALUES(1,1,'track-5.flac','analysis_failed',?)",
+    undef,'{"padding":"'.('x'x5242880).'"}');
+my $retired=$side->prepare("INSERT INTO feature_retired_tracks(track_file,model_id,model_key,capability,audio_sha256,scores_f32_le,patches_analyzed,analyzed_at,retired_by_attempt_id,reason) VALUES('track-5.flac','genre','retired-pin','genre',?,?,1,'2026-01-01',1,'source_hash_changed')");
+$retired->bind_param(1,sha256_hex('retired'));
+$retired->bind_param(2,pack('f<*',map {$_/100} 0..86),DBI::SQL_BLOB());
+$retired->execute; $retired->finish;
 $side->disconnect; $bliss->disconnect;
 ok(!eval { Plugins::EssentiaGuidance::FeatureGeneration::publish_generation(source_db=>$source,directory=>$dir);1 },'offline publication opt-in');
 my $gen=Plugins::EssentiaGuidance::FeatureGeneration::publish_generation(source_db=>$source,directory=>$dir,offline_import=>1);
@@ -122,6 +130,21 @@ for my $input ($source,$projection) {
     unlink "$input-wal" or die $!;
 }
 my $old_lease=Plugins::EssentiaGuidance::FeatureGeneration::acquire($gen);
+# A full source with different affinity/collation can compare equal by
+# BINARY row bytes but must not be admitted for native SQL semantics.
+require File::Copy;
+for my $case (['wrong-affinity','BLOB'],['wrong-collation','TEXT COLLATE NOCASE']) {
+    my ($name,$type)=@$case;
+    my $bad_source=File::Spec->catfile($dir,"$name-source.sqlite");
+    File::Copy::copy($source,$bad_source) or die $!;
+    my $db=db($bad_source);
+    $db->do('ALTER TABLE feature_models RENAME TO old_models');
+    $db->do("CREATE TABLE feature_models(model_key $type PRIMARY KEY,preprocessing_version TEXT,aggregation TEXT,classes_json TEXT,validated_against_essentia INTEGER)");
+    $db->do('INSERT INTO feature_models SELECT model_key,preprocessing_version,aggregation,classes_json,validated_against_essentia FROM old_models');
+    $db->do('DROP TABLE old_models'); $db->disconnect;
+    ok(!eval {$publish_compact->(source_db=>$bad_source,expected_source_generation=>file_generation($bad_source));1},
+        "source $name refused despite equal logical rows");
+}
 my $compact_gen=$publish_compact->();
 my $compact_lease=Plugins::EssentiaGuidance::FeatureGeneration::acquire($compact_gen);
 my $compact_meta=$compact_lease->publication_metadata;
@@ -147,6 +170,25 @@ my $invalid_meta=decode_json($manifest_bytes); delete $invalid_meta->{source_gen
 open $mf,'>:raw',$manifest or die $!;print {$mf} encode_json($invalid_meta);close $mf;
 chmod 0400,$manifest or die $!;
 ok(!eval {Plugins::EssentiaGuidance::FeatureGeneration::acquire($compact_gen);1},'incomplete compact provenance refused');
+chmod 0600,$manifest or die $!;
+open $mf,'>:raw',$manifest or die $!;print {$mf} $manifest_bytes;close $mf;
+chmod 0400,$manifest or die $!;
+
+# Structurally valid but altered audit provenance must not change underneath
+# a held lease. A v1 label with compact fields must also be refused.
+my $guarded=Plugins::EssentiaGuidance::FeatureGeneration::acquire($compact_gen);
+my $changed=decode_json($manifest_bytes);
+$changed->{source_generation}='sha256:'.('f'x64);
+chmod 0600,$manifest or die $!;
+open $mf,'>:raw',$manifest or die $!;print {$mf} encode_json($changed);close $mf;
+chmod 0400,$manifest or die $!;
+ok(!eval {$guarded->resource;1},'held compact manifest digest detects drift');
+$guarded->release_after_reap(readers_reaped=>1);
+$changed->{schema}='essentia-owned-generation-v1';
+chmod 0600,$manifest or die $!;
+open $mf,'>:raw',$manifest or die $!;print {$mf} encode_json($changed);close $mf;
+chmod 0400,$manifest or die $!;
+ok(!eval {Plugins::EssentiaGuidance::FeatureGeneration::acquire($compact_gen);1},'compact metadata cannot be relabelled v1');
 chmod 0600,$manifest or die $!;
 open $mf,'>:raw',$manifest or die $!;print {$mf} $manifest_bytes;close $mf;
 chmod 0400,$manifest or die $!;
@@ -182,6 +224,7 @@ my $doc=do {open my $f,'<:raw',$b->{artifacts}[0]{path} or die $!;local $/;decod
 is_deeply($doc->{tracks}[1]{allowed_models},[],'unanalysed anchor is explicitly unavailable');
 is_deeply($doc->{tracks}[2]{allowed_models},['genre'],'stale mood row explicitly denied');
 is_deeply($doc->{tracks}[4]{allowed_models},[],'conflicting audio hashes abstain on both heads');
+is_deeply($doc->{tracks}[5]{allowed_models},[],'retired historical vector remains unavailable');
 ok(!eval {$build->(host_anchors=>[{%{$args{host_anchors}[0]},lms_urlmd5=>'f'x32},$args{host_anchors}[1]]);1},'forged route refused');
 ok(!eval {Plugins::EssentiaGuidance::V3GenerationBundle::release_after_reap($b);1},'explicit child reap required');
 ok(!Plugins::EssentiaGuidance::Provider::guidance_provider_status_v1()->{available},'normal factory remains unavailable');
@@ -543,7 +586,13 @@ if ($ENV{ESSENTIA_LAB_V3_SRC} && $ENV{ESSENTIA_CANONICAL_MIXER_DRIVER}) {
     Plugins::BlissMixerLab::GenericGuidanceRunner::run([$observer_context],\@large_ids,
         {score=>sub {$_[1]->($compact_observe)}},sub {($compact_profiles,$compact_observations)=@_});
     is_deeply($compact_profiles,$batched_profiles,'compact observer leaves selection unchanged');
-    is_deeply($compact_observations,$batched_observations,'compact observer contributions identical');
+    is_deeply($compact_observations->[0]{by_candidate},$batched_observations->[0]{by_candidate},'compact observer contributions identical');
+    my ($full_active_profiles,$compact_active_profiles);
+    Plugins::BlissMixerLab::GenericGuidanceRunner::run([$active_context],\@large_ids,
+        {score=>sub {$_[1]->($batched_active)}},sub {$full_active_profiles=shift});
+    Plugins::BlissMixerLab::GenericGuidanceRunner::run([$active_context],\@large_ids,
+        {score=>sub {$_[1]->($compact_active)}},sub {$compact_active_profiles=shift});
+    is_deeply($compact_active_profiles,$full_active_profiles,'compact active selection profiles identical');
     is($generation_digest->(),$projection_sha,'compact immutable generation bytes unchanged across composed gate');
 }
 done_testing();

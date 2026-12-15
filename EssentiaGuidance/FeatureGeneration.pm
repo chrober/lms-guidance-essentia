@@ -140,11 +140,23 @@ sub _compact_ddl {
 
 sub _ordered_typed_rows {
     my ($db,$spec) = @_;
-    my ($table,$cols,$keys) = @$spec;
+    my ($table,$cols,$keys,$types) = @$spec;
     my ($kind,$ddl) = $db->selectrow_array(
         'SELECT type,sql FROM sqlite_master WHERE name=? COLLATE BINARY',undef,$table);
     die 'ordinary consumer table required' unless defined($kind) && $kind eq 'table'
         && defined($ddl) && $ddl =~ /\ACREATE\s+TABLE\b/i;
+    # Query affinity and default collation affect the native unqualified
+    # equality joins. Row parity alone cannot certify different declarations.
+    # The pinned analyser schema has only implicit BINARY collations.
+    die 'nondefault consumer collation' if $ddl =~ /\bCOLLATE\b/i;
+    my $info = $db->selectall_arrayref("PRAGMA table_info($table)");
+    my %columns = map {$_->[1]=>$_} @$info;
+    my @actual_pk = map {$_->[1]} sort {$a->[5]<=>$b->[5]} grep {$_->[5]} @$info;
+    die 'unexpected consumer primary key' unless join("\0",@actual_pk) eq join("\0",@$keys);
+    for my $i (0..$#$cols) {
+        die 'unexpected consumer column affinity' unless exists($columns{$cols->[$i]})
+            && uc($columns{$cols->[$i]}[2] || '') eq $types->[$i];
+    }
     my $invalid = join(' OR ',map {"typeof($_) <> 'text'"} @$keys);
     # Bound one row's materialization, even for malformed research input.
     # No filtering: an unrepresentably large field refuses the import.
@@ -331,6 +343,26 @@ sub publication_metadata {
     return JSON::PP->new->decode(JSON::PP->new->encode($self->{meta}));
 }
 
+# A compact publication is sealed in an owner-controlled directory.
+# Manifest bytes are small and checked again during use of the lease;
+# this is cooperative drift detection, not a hostile-owner attestation.
+sub _compact_manifest_digest {
+    my ($dir,$file,$manifest) = @_;
+    my @ds = stat(_path($dir,1));
+    die 'compact directory not private' unless @ds && $ds[4]==$> && !($ds[2]&0077);
+    for my $path ($file,$manifest) {
+        my @s = stat(_path($path,0));
+        die 'compact generation not sealed' unless @s && $s[4]==$> && ($s[2]&0777)==0400;
+    }
+    my $before = _stamp($manifest);
+    open my $fh,'<:raw',$manifest or die 'compact manifest unavailable';
+    my $n = read($fh,my $bytes,4097);
+    close $fh or die 'compact manifest close failed';
+    die 'invalid compact manifest' unless defined($n) && $n<=4096 && $n==-s $manifest
+        && _stamp($manifest) eq $before;
+    return Digest::SHA::sha256_hex($bytes);
+}
+
 sub acquire {
     my ($dir) = @_;
     _path($dir, 1);
@@ -351,14 +383,27 @@ sub acquire {
         && defined($meta->{stamp}) && !ref($meta->{stamp});
     my $file = File::Spec->catfile($dir, 'features.sqlite');
     die 'generation drift' unless _stamp($file) eq $meta->{stamp};
-    _validate_compact_meta($meta,$file) if $meta->{schema} eq $COMPACT_SCHEMA;
-    return bless { lock => $lease, path => $file, meta => $meta }, __PACKAGE__;
+    my $guard;
+    if ($meta->{schema} eq $COMPACT_SCHEMA) {
+        _validate_compact_meta($meta,$file);
+        $guard = _compact_manifest_digest($dir,$file,$manifest);
+        die 'compact manifest changed during acquire' unless $guard eq Digest::SHA::sha256_hex($bytes);
+    } else {
+        die 'compact metadata cannot use full-copy schema'
+            if grep {exists $meta->{$_}} qw(source_generation source_bytes projection_bytes verification_method rows_verified);
+    }
+    return bless { lock => $lease, path => $file, meta => $meta,
+        (defined($guard) ? (compact_manifest=>$manifest,compact_manifest_sha=>$guard,compact_dir=>$dir) : ()) }, __PACKAGE__;
 }
 
 sub resource {
     my ($self) = @_;
     die 'generation lease released or drifted' unless $self->{lock}
         && _stamp($self->{path}) eq $self->{meta}{stamp};
+    if ($self->{compact_manifest}) {
+        die 'compact manifest drift' unless _compact_manifest_digest(
+            $self->{compact_dir},$self->{path},$self->{compact_manifest}) eq $self->{compact_manifest_sha};
+    }
     return { kind => 'essentia-feature-sqlite-v3', path => $self->{path},
         access => 'read_only', consistency => {
             kind => 'snapshot', generation => $self->{meta}{generation},

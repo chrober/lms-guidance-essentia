@@ -81,3 +81,41 @@ frozen cohort. Full original source remains operator-owned.
 
 This document is a design/qualification gate, not implemented
 compact publication, host parity or production readiness.
+
+## Implemented offline publisher — 2026-12-15
+
+FeatureGeneration::publish_compact_generation requires offline_import=1,
+research_only=1, closed_snapshots_confirmed=1, source_db, projection_db,
+private owner directory and explicit expected_source_generation /
+expected_projection_generation (both sha256:...). The verified source and
+private copied projection are compared using DBI read-only transactions,
+streaming ordered typed rows with exact SQLite text/blob bytes, decimal
+integer strings and binary64 real comparisons; fields above 1 MiB or
+non-text keys refuse publication rather than silently filtering. Source
+consumer declared affinities, ordered primary keys and implicit BINARY
+collation must match; destination must have exactly the research
+exporter's three WITHOUT ROWID tables. Pre/post complete digests and
+stamps, quick_check, no companion files, source stability and output
+size reduction are required. No runtime source read; only the sealed
+projection is leased. Compact manifest schema
+`essentia-owned-compact-generation-v1` records source and projection
+bytes/digests, verification method and exact row counts; accessor returns
+a copy. Compact mode/owner and bounded manifest digest checked under
+a held lease. These checks are cooperative and do not authenticate a
+malicious owner or prove audio/catalog provenance. Existing v1 writer
+and canonical SPI resource remain unchanged; v1 cannot carry compact
+metadata. Source/projection remain owner-owned and closed.
+
+Tests first passed at 6d9aab66: provider run 49593420212 all three jobs,
+helper job 152716973691 (427 tests; 138 additional staging contract tests),
+actual v3 job 152716974079 (487 tests). Full/compact frozen identities,
+coverage and exact-key artifact equal; actual native reader and actual
+Lab adapter + canonical mixer guidance::score driver both pass 401
+candidates with exact decoded signals/confidences for active and
+observation. Canonical resource registry retains on missing/uncertain
+lifecycle and releases on confirmed reap. This is the synchronous
+composed test, not actual HTTP or physical host deadlines. Subsequent
+hardening uses the exact pinned analyser v3 storage/history DDL and
+adds schema affinity/collation, retired track, manifest drift and active
+profile parity tests. New CI pending. No new native build, target test,
+main merge, deployment or default change.
