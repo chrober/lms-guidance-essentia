@@ -221,3 +221,19 @@ no truncation or HTTP workaround. Shared mixer/Lab/SPI pins remained
 3f6997b/28bb71e/2c22d85 at audit. Native ARM64 measurement on Neoverse-N2
 confirmed preparation dominated by full digest verification, not by
 scoring. See native run 49371184159. No production or Pi claim.
+
+## Compact consumer generation — next gated work
+
+Native physical paired research at bliss-guidance-essentia 0348658
+confirmed 301387776 -> 95600640 bytes, 3.13x faster Prepare (~811/815 ms
+for 1/32 anchors), bitwise equal score/confidence for 401 candidates.
+See its docs/guidance-consumer-projection-research.md for complete
+scope, measurements and limitations. Actual host deadline and parity
+not exercised; one of six compact SSH sessions exceeded 1500 ms.
+Do not treat this as host qualification or change the deadline.
+
+The next implementation is an opt-in offline compact generation import
+under FeatureGeneration, not a per-job projection. See
+[publication contract](compact-generation-publication-contract.md).
+Existing full-copy path remains default. No generic host changes;
+401-candidate HTTP 413 at mixer 3f6997b remains separate.
