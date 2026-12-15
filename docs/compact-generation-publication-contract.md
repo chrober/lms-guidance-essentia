@@ -138,3 +138,40 @@ The original actual-lab-large-cohort-http 401-candidate gate remains
 unchanged and must not be interpreted as passing; small HTTP cohort
 is intentionally a separate qualification, not a workaround for 413.
 The new staging matrix is pending CI.
+
+## Staging result and guidance handoff (2026-12-15)
+
+At cbbea257, all three provider jobs (49595485972) passed. Actual
+Lyrion compact HTTP job 152724189877 in run 49595485980 passed:
+65136 synthetic catalog entries per head, 130272 feature rows and
+130272 state rows verified, 2 models. Full source 90316800 bytes,
+compact 74760192 bytes; independent Perl publication 4312 ms (offline).
+Three actual LMS Track objects, two admitted candidates, three actual
+HTTP jobs, three expected signals each; all weights produce identical
+scores, stale Mood withheld, observer selection unchanged, active one
+profile. All three native readers authoritatively reaped, artifacts
+released, generation and all source bytes unchanged, separate source
+and compact digests preserved. Actual debug lines checked.
+
+| case | elapsed ms | factory ms | HTTP + native ms |
+|---|---:|---:|---:|
+| disabled | 2 | 0 | 0 |
+| observer | 86 | 3 | 71 |
+| observer override | 83 | 3 | 70 |
+| active | 82 | 3 | 69 |
+
+Linux CI x86_64 release builds, synthetic background rows, not a physical
+Pi deadline measurement or actual full DSTM test. Six of seven real
+Lyrion jobs passed. The separate 401-candidate full-generation job
+152724189248 still returns HTTP 413 for 98221 bytes, no versioned
+response/lifecycle; artifact and generation retained, no selection
+profiles. Generic branches still mixer 3f6997b, Lab 28bb71e, SPI 2c22d85.
+Do not treat small-cohort PASS as scale qualification or reduce the
+production cohort. Keep large regression red until provider-neutral host
+fix, then rerun full and compact 401-candidate HTTP and qualify physical
+host deadlines and passive pilot only with operator approval.
+
+Essentia-specific publication/transport work provisionally complete;
+no deployment, release, main merge, extra physical benchmark or generic
+host edits. Continue independent similarity/metric learning while the
+host owner addresses HTTP 413 and lifecycle/optimizer gaps.
