@@ -119,3 +119,22 @@ hardening uses the exact pinned analyser v3 storage/history DDL and
 adds schema affinity/collation, retired track, manifest drift and active
 profile parity tests. New CI pending. No new native build, target test,
 main merge, deployment or default change.
+
+## Staging transport extension
+
+At 40155f9 the hardened provider CI 49594642812 passed all three jobs,
+including 493 composed-contract assertions (job 152721167697).
+Add a separate actual-lab-compact-generation-http matrix phase:
+actual official LMS process, three scanned Track objects, two admitted
+candidates, 65136 synthetic feature catalog rows per head (background
+rows have no audio or LMS objects), independent CI projection exporter,
+real Perl compact publisher and canonical resource lease. Verify source
+and compact digests, verified row counts, actual projection size >4 MiB,
+all three real HTTP requests, expected three signals including stale
+Mood abstention, unchanged selection under observation, authoritative
+reap and unchanged input/generation bytes. Release build on both sides.
+No runtime Python, new native dependency, actual user data or Pi.
+The original actual-lab-large-cohort-http 401-candidate gate remains
+unchanged and must not be interpreted as passing; small HTTP cohort
+is intentionally a separate qualification, not a workaround for 413.
+The new staging matrix is pending CI.

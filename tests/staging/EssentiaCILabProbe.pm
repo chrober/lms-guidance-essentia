@@ -20,6 +20,10 @@ my ($deadline,$stage,$finished);
 my (@objects,@wire,@reply,@transport,@factory_ms);
 my ($generation_bytes,$feature_catalog_tracks,$publication_ms);
 my $large=($ENV{ESSENTIA_CI_LARGE_COHORT}||'') eq 'true';
+my $compact=($ENV{ESSENTIA_CI_COMPACT_GENERATION}||'') eq 'true';
+my $compact_meta;
+my @source_files=qw(bliss.sqlite features.sqlite mixer.sqlite);
+push @source_files,'projection.sqlite' if $compact;
 my ($gen,$private,$digest,@source_hash);
 my ($prefs,$original_payload,$original_diagnostics,$original_score);
 sub check { die "$stage: $_[1]" unless $_[0] }
@@ -71,7 +75,8 @@ sub begin_probe {
     push @names,map {sprintf('candidate-%03d.wav',$_)} 3..401 if $large;
     check(ref($req->{tracks}) eq 'ARRAY' && @{$req->{tracks}}==@names,'exact fixture track count');
     $feature_catalog_tracks=$req->{feature_catalog_tracks};
-    check($feature_catalog_tracks==($large?65136:scalar(@names)),'fixture generation population');
+    check(!($large && $compact),'separate compact and large HTTP gates');
+    check($feature_catalog_tracks==(($large||$compact)?65136:scalar(@names)),'fixture generation population');
     for my $i (0..$#names) {
         my $r=$req->{tracks}[$i];
         check($r->{lms_track_id}=~/\A[1-9][0-9]*\z/,'track ID');
@@ -94,12 +99,34 @@ sub begin_probe {
     Slim::Utils::Log->reInit();
     $prefs=preferences('plugin.blissmixerlab');
     $stage='configure_research_generation';
-    @source_hash=map {sha("$root/$_")} qw(bliss.sqlite features.sqlite mixer.sqlite);
+    @source_hash=map {sha("$root/$_")} @source_files;
     $private="$root/work/lab-private";
     mkdir($private,0700) or die 'private workspace';
     my $publication_start=Time::HiRes::time();
-    $gen=Plugins::EssentiaGuidance::FeatureGeneration::publish_generation(
-        source_db=>"$root/features.sqlite",directory=>$private,offline_import=>1);
+    if ($compact) {
+        my $c=$req->{compact};
+        check(ref($c) eq 'HASH','explicit compact fixture evidence');
+        $gen=Plugins::EssentiaGuidance::FeatureGeneration::publish_compact_generation(
+            source_db=>"$root/features.sqlite",projection_db=>"$root/projection.sqlite",
+            directory=>$private,offline_import=>1,research_only=>1,closed_snapshots_confirmed=>1,
+            expected_source_generation=>$c->{source_generation},
+            expected_projection_generation=>$c->{projection_generation});
+        my $lease=Plugins::EssentiaGuidance::FeatureGeneration::acquire($gen);
+        $compact_meta=$lease->publication_metadata;
+        check($compact_meta->{schema} eq 'essentia-owned-compact-generation-v1','compact manifest schema');
+        check($compact_meta->{source_generation} eq $c->{source_generation}
+            && $compact_meta->{generation} eq $c->{projection_generation},'distinct provenance');
+        check($json->encode($compact_meta->{rows_verified}) eq $json->encode($c->{rows_verified}),
+            'all fixture consumer rows verified');
+        check($compact_meta->{source_bytes}==$c->{source_bytes}
+            && $compact_meta->{projection_bytes}==$c->{projection_bytes},'published sizes');
+        $lease->release_after_reap(readers_reaped=>1); # no child started
+        delete $compact_meta->{stamp}; # not part of aggregate evidence
+    } else {
+        check(!defined($req->{compact}),'no compact input in full generation gate');
+        $gen=Plugins::EssentiaGuidance::FeatureGeneration::publish_generation(
+            source_db=>"$root/features.sqlite",directory=>$private,offline_import=>1);
+    }
     $publication_ms=int((Time::HiRes::time()-$publication_start)*1000);
     $generation_bytes=-s "$gen/features.sqlite";
     $digest='sha256:'.sha("$gen/features.sqlite");
@@ -281,7 +308,7 @@ sub validate {
     }
     check($maps[0] eq $maps[1] && $maps[0] eq $maps[2],'identical native signals across weights');
     check(sha("$gen/features.sqlite") eq substr($digest,7),'generation bytes unchanged');
-    my @after=map {sha("$root/$_")} qw(bliss.sqlite features.sqlite mixer.sqlite);
+    my @after=map {sha("$root/$_")} @source_files;
     check(join(':',@source_hash) eq join(':',@after),'source databases unchanged');
     my @jobs=glob("$private/essentia-generation-job-*");
     check(!@jobs,'all job directories released');
@@ -291,6 +318,8 @@ sub validate {
         candidates_per_job=>scalar(@objects)-1,expected_native_signals=>2*(@objects-1)-1,
         feature_catalog_tracks=>$feature_catalog_tracks,generation_bytes=>$generation_bytes,
         generation_publication_ms=>$publication_ms,
+        compact_publication=>$compact_meta,
+        ($compact ? (compact_source_and_projection_unchanged=>JSON::PP::true) : ()),
         native_reaped=>3,observer_profiles=>0,active_profiles=>1,
         identical_native_signals=>JSON::PP::true,controlled_selection_equal=>JSON::PP::true,
         frozen_identity_and_digest_preserved=>JSON::PP::true,

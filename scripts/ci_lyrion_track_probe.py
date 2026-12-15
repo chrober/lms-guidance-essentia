@@ -2,6 +2,7 @@
 """CI-only synthetic feature fixture for actual indexed Lyrion Track objects."""
 import hashlib
 import json
+import os
 from pathlib import Path
 import sqlite3
 import struct
@@ -12,12 +13,50 @@ from contextlib import closing
 from ci_lyrion_catalog_identity import BASENAMES as NAMES, LARGE_COHORT
 
 # Background rows model table size, not actual indexed or analysed audio.
-FEATURE_CATALOG_TRACKS = 65136 if LARGE_COHORT else len(NAMES)
+COMPACT_GENERATION = os.environ.get("ESSENTIA_CI_COMPACT_GENERATION") == "true"
+if COMPACT_GENERATION and LARGE_COHORT:
+    raise ValueError("compact publication gate is separate from the large HTTP cohort gate")
+FEATURE_CATALOG_TRACKS = 65136 if LARGE_COHORT or COMPACT_GENERATION else len(NAMES)
 BACKGROUND = FEATURE_CATALOG_TRACKS - len(NAMES)
 
 
 def background_keys():
     return (f"synthetic-background/track-{i:05d}.flac" for i in range(BACKGROUND))
+
+
+def digest(path):
+    with path.open("rb") as stream:
+        return "sha256:"+hashlib.file_digest(stream,"sha256").hexdigest()
+
+
+def make_compact_fixture(probe):
+    # Independent CI-only exporter, using the exact qualified three-table DDL.
+    # This never runs in LMS or on the target Pi.
+    source=probe/"features.sqlite"
+    projection=probe/"projection.sqlite"
+    with closing(sqlite3.connect(projection)) as c:
+        c.executescript("""PRAGMA user_version=3;
+            CREATE TABLE feature_models(model_key TEXT,preprocessing_version TEXT,aggregation TEXT,classes_json TEXT,validated_against_essentia INTEGER,PRIMARY KEY(model_key)) WITHOUT ROWID;
+            CREATE TABLE feature_tracks(track_file TEXT,model_id TEXT,capability TEXT,model_key TEXT,audio_sha256 TEXT,scores_f32_le BLOB,PRIMARY KEY(track_file,model_id)) WITHOUT ROWID;
+            CREATE TABLE feature_track_state(track_file TEXT,model_id TEXT,model_key TEXT,file_size INTEGER,PRIMARY KEY(track_file,model_id)) WITHOUT ROWID;""")
+        c.execute("ATTACH DATABASE ? AS original",(source.resolve().as_uri()+"?mode=ro",))
+        for table,cols in (
+            ("feature_models","model_key,preprocessing_version,aggregation,classes_json,validated_against_essentia"),
+            ("feature_tracks","track_file,model_id,capability,model_key,audio_sha256,scores_f32_le"),
+            ("feature_track_state","track_file,model_id,model_key,file_size"),
+        ):
+            c.execute(f"INSERT INTO {table} SELECT {cols} FROM original.{table}")
+        c.commit()
+        c.execute("DETACH DATABASE original")
+        if c.execute("PRAGMA quick_check").fetchall()!=[("ok",)]:
+            raise ValueError("compact fixture integrity failure")
+    if not 4*1024*1024<projection.stat().st_size<source.stat().st_size:
+        raise ValueError("expected smaller but large compact generation")
+    projection.chmod(0o444)
+    return {"source_generation":digest(source),"projection_generation":digest(projection),
+            "source_bytes":source.stat().st_size,"projection_bytes":projection.stat().st_size,
+            "rows_verified":{"feature_models":2,"feature_tracks":2*FEATURE_CATALOG_TRACKS,
+                             "feature_track_state":2*FEATURE_CATALOG_TRACKS}}
 
 
 def prepare(evidence, music, probe):
@@ -72,11 +111,19 @@ def prepare(evidence, music, probe):
         for table in ("feature_tracks", "feature_track_state"):
             if s.execute(f"SELECT count(*) FROM {table}").fetchone()[0] != 2*FEATURE_CATALOG_TRACKS:
                 raise ValueError("synthetic feature population mismatch")
+    # The source contains deliberately synthetic non-consumer history.
+    # Background rows represent database scale, never additional LMS tracks.
+    if COMPACT_GENERATION:
+        with closing(sqlite3.connect(probe/"features.sqlite")) as s:
+            s.execute("CREATE TABLE synthetic_history(payload BLOB)")
+            s.execute("INSERT INTO synthetic_history VALUES(zeroblob(5242880))")
+            s.commit()
     for f in (probe/"bliss.sqlite",probe/"features.sqlite"):
         f.chmod(0o444)
+    compact=make_compact_fixture(probe) if COMPACT_GENERATION else None
     # Atomic handoff to the test-only timer in the disposable LMS server.
     pending=probe/"request.tmp"
-    pending.write_text(json.dumps({"tracks":rows,"feature_catalog_tracks":FEATURE_CATALOG_TRACKS}),encoding="utf-8")
+    pending.write_text(json.dumps({"tracks":rows,"feature_catalog_tracks":FEATURE_CATALOG_TRACKS,"compact":compact}),encoding="utf-8")
     pending.chmod(0o444)
     pending.rename(probe/"request.json")
 
@@ -123,7 +170,23 @@ def verify(probe, destination, lab=False):
                 if result.get(k)!=v:
                     raise RuntimeError("missing in-process proof: "+k)
             if lab:
-                if LARGE_COHORT and result.get("generation_bytes",0) <= 4*1024*1024:
+                if COMPACT_GENERATION:
+                    req=json.loads((probe/"request.json").read_text(encoding="utf-8"))["compact"]
+                    expected_compact={"schema":"essentia-owned-compact-generation-v1",
+                        "source_generation":req["source_generation"],
+                        "generation":req["projection_generation"],
+                        "source_bytes":req["source_bytes"],"projection_bytes":req["projection_bytes"],
+                        "rows_verified":req["rows_verified"]}
+                    got=result.get("compact_publication") or {}
+                    if any(got.get(k)!=v for k,v in expected_compact.items()):
+                        raise RuntimeError("compact publication evidence mismatch")
+                    if result.get("generation_bytes")!=req["projection_bytes"]:
+                        raise RuntimeError("wrong generation size")
+                    if result.get("compact_source_and_projection_unchanged") is not True:
+                        raise RuntimeError("compact input drift")
+                elif result.get("compact_publication") is not None:
+                    raise RuntimeError("unexpected compact publication")
+                if (LARGE_COHORT or COMPACT_GENERATION) and result.get("generation_bytes",0) <= 4*1024*1024:
                     raise RuntimeError("large generation not exercised")
                 for field in ("generation_bytes", "generation_publication_ms"):
                     if not isinstance(result.get(field),(int,float)) or result[field]<0:

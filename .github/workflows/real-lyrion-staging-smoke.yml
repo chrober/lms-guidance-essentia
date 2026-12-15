@@ -7,6 +7,7 @@ on:
       - 'scripts/ci_lyrion_staging_smoke.py'
       - 'scripts/ci_lyrion_catalog_identity.py'
       - 'scripts/ci_lyrion_track_probe.py'
+      - 'tests/fixtures/compact-analyser-v3-schema.sql'
       - 'tests/staging/EssentiaCITrackProbe.pm'
       - 'tests/staging/EssentiaCILabProbe.pm'
       - '.github/workflows/real-lyrion-staging-smoke.yml'
@@ -45,6 +46,12 @@ jobs:
             track_catalog: true
             object_probe: true
             lab_probe: true
+          - phase: actual-lab-compact-generation-http
+            enable_local: true
+            track_catalog: true
+            object_probe: true
+            lab_probe: true
+            compact_generation: true
           - phase: actual-lab-large-cohort-http
             enable_local: true
             track_catalog: true
@@ -57,6 +64,7 @@ jobs:
       ESSENTIA_CI_TRACK_PROBE: ${{ matrix.object_probe || false }}
       ESSENTIA_CI_LAB_PROBE: ${{ matrix.lab_probe || false }}
       ESSENTIA_CI_LARGE_COHORT: ${{ matrix.large_cohort || false }}
+      ESSENTIA_CI_COMPACT_GENERATION: ${{ matrix.compact_generation || false }}
       IMAGE: lmscommunity/lyrionmusicserver:9.1.2-stable@sha256:a8709abda8a80766274abeb44015189b7e050eb1a6372678dcb077eb8c3a1e21
     steps:
       - uses: actions/checkout@v4
@@ -134,7 +142,7 @@ jobs:
         if: matrix.lab_probe
         run: |
           BUILD_ARGS=()
-          if [ "$ESSENTIA_CI_LARGE_COHORT" = true ]; then BUILD_ARGS+=(--release); fi
+          if [ "$ESSENTIA_CI_LARGE_COHORT" = true ] || [ "$ESSENTIA_CI_COMPACT_GENERATION" = true ]; then BUILD_ARGS+=(--release); fi
           cargo build --locked "${BUILD_ARGS[@]}" --manifest-path _mixer/Cargo.toml --bin bliss-mixer
       - name: Install test-only in-process probe into disposable copy
         if: matrix.object_probe
@@ -144,7 +152,7 @@ jobs:
           sudo apt-get install -y musl-tools
           BUILD_ARGS=()
           PROFILE=debug
-          if [ "$ESSENTIA_CI_LARGE_COHORT" = true ]; then BUILD_ARGS+=(--release); PROFILE=release; fi
+          if [ "$ESSENTIA_CI_LARGE_COHORT" = true ] || [ "$ESSENTIA_CI_COMPACT_GENERATION" = true ]; then BUILD_ARGS+=(--release); PROFILE=release; fi
           (cd _native_probe && cargo build --locked "${BUILD_ARGS[@]}" --target x86_64-unknown-linux-musl)
           mkdir -p "$STAGING/probe/work"
           chmod 777 "$STAGING/probe" "$STAGING/probe/work"
@@ -176,7 +184,7 @@ jobs:
           docker pull "$IMAGE"
           PROBE_ARGS=()
           if [ "$ESSENTIA_CI_TRACK_PROBE" = true ]; then
-            PROBE_ARGS=(-e ESSENTIA_CI_TRACK_PROBE=true -e "ESSENTIA_CI_LAB_PROBE=$ESSENTIA_CI_LAB_PROBE" -e "ESSENTIA_CI_LARGE_COHORT=$ESSENTIA_CI_LARGE_COHORT" -v "$STAGING/probe:/probe:rw")
+            PROBE_ARGS=(-e ESSENTIA_CI_TRACK_PROBE=true -e "ESSENTIA_CI_LAB_PROBE=$ESSENTIA_CI_LAB_PROBE" -e "ESSENTIA_CI_LARGE_COHORT=$ESSENTIA_CI_LARGE_COHORT" -e "ESSENTIA_CI_COMPACT_GENERATION=$ESSENTIA_CI_COMPACT_GENERATION" -v "$STAGING/probe:/probe:rw")
           fi
           docker run -d --name essentia-gh-smoke "${PROBE_ARGS[@]}" \
             -e HTTP_PORT=19092 -e TZ=Etc/UTC \
